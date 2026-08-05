@@ -36,10 +36,13 @@ The literature boundary has moved in a useful direction:
 - The control-theoretic line now treats context assembly as the controlled variable.
 - `Measurement Without Validity` warns that evaluation reliability compounds across stages.
 - `ECLoop` shows an evidence-conditioned execution layer can prevent premature commitment.
-- `A Survey on Agent System and Harness Design` makes runtime infrastructure a first-class object and decomposes harnesses into coupled layers.
-- `Scaling the Harness in Agentic AI` and `The Harness Effect` push harness scaling and orchestration cost into the center of the design space.
-- `Deterministic Control Plane for LLM Coding Agents`, `CAVA`, and `Proof-Carrying Agent Actions` sharpen the split between deterministic governance and executable action semantics.
-- `Harnessing Embodied Agents`, `Harness-MU`, `MUSE`, and `VeRO` extend the frontier to policy-constrained embodied, multi-user, multimodal, and optimizer-facing harnesses.
+- `Scaling the Harness in Agentic AI` shows harness scaling has its own bottlenecks: context governance, trustworthy memory, and dynamic skill routing.
+- `The Harness Effect` shows orchestration design directly sets token economics.
+- `AgentCheck` turns harnessing into a reproduce-intervene-mitigate workbench.
+- `A Deterministic Control Plane for LLM Coding Agents` formalizes config supply chain, permissions, phase gates, and prompt drift.
+- `Distributing Security Controls Through Harness Engineering` shows security controls can be distributed through harness engineering.
+- `Two Confounds in Cross-Model Value Comparison` shows determinism and access harness are confounds in cross-model evaluation.
+- I am keeping a broader local-corpus cluster of harness / multi-user / multimodal titles provisional until I cross-check each one externally.
 - DeepSeek provider/runtime material suggests tool-call schema, thinking retention, sandbox substrates, trajectory logs, and in-house evaluation harnesses are all runtime-surface variables, not just model details.
 
 So the novelty space is now:
@@ -51,6 +54,7 @@ So the novelty space is now:
 5. H4-style runtime optimization over context / verification / recovery policies
 6. evaluation validity / evidence-conditioned execution
 7. deterministic control plane + proof-carrying action semantics
+8. cost-aware harness scaling + fault-injection / mitigation loops
 
 ## 3. Corpus status
 
@@ -160,7 +164,7 @@ Read these first:
 - `doc/yys/all/0802/harness_runtime_progress_update_2026_08_02_zh.md`
 - `doc/yys/all/0802/harness_runtime_current_progress_result_2026_08_02_zh.md`
 - `doc/yys/all/0806/harness_runtime_context_and_morning_checklist_2026_08_06_zh.md`
-- `doc/yys/all/0806/universal_harness_iteration_v1_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v2_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`

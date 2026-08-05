@@ -27,7 +27,8 @@
 - `Measurement Without Validity`：agentic evaluation pipeline 的 validity 会逐层相乘地衰减。
 - `ECLoop`：在 coding agent 里加 evidence-conditioned execution layer，可以防 premature commitment。
 - DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
-- 最新一轮补进来的 paper cluster 进一步把结构写死了：`A Survey on Agent System and Harness Design`、`Scaling the Harness in Agentic AI`、`The Harness Effect`、`Deterministic Control Plane for LLM Coding Agents`、`CAVA`、`Proof-Carrying Agent Actions`、`Harnessing Embodied Agents`、`Harness-MU`、`MUSE`、`VeRO`。
+- 最新一轮我核实过的 paper cluster 进一步把结构写死了：`Scaling the Harness in Agentic AI`、`The Harness Effect`、`AgentCheck`、`A Deterministic Control Plane for LLM Coding Agents`、`Distributing Security Controls Through Harness Engineering`、`Two Confounds in Cross-Model Value Comparison`。
+- 还有一批更宽的 harness / multi-user / multimodal local-corpus 条目，我先保留为 provisional，等我逐个外部核实后再正式写进主结论。
 
 和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
 
@@ -38,6 +39,7 @@
 5. H4-style runtime optimization
 6. evaluation validity / evidence-conditioned execution
 7. deterministic control plane + proof-carrying action semantics
+8. cost-aware harness scaling + fault-injection / mitigation loops
 
 ## 3. 开发状态
 
