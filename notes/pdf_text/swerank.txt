@@ -1,0 +1,1015 @@
+Published as a conference paper at ICLR 2026
+
+
+
+
+S WE R ANK : S OFTWARE I SSUE L OCALIZATION
+WITH C ODE R ANKING
+
+ Revanth Gangi Reddy∗1,2 Tarun Suresh∗1 JaeHyeok Doo∗3 Ye Liu2 Xuan Phi Nguyen2
+        Yingbo Zhou2 Semih Yavuz2 Caiming Xiong2 Heng Ji1 Shafiq Joty2
+     1
+       University of Illinois at Urbana-Champaign 2 Salesforce Research 3 KAIST AI
+
+
+
+                                               A BSTRACT
+
+            Software issue localization, the task of identifying the precise code locations (files,
+            classes, or functions) relevant to a natural language issue description (e.g., bug
+            report, feature request), is a critical yet time-consuming aspect of software devel-
+            opment. While recent LLM-based agentic approaches demonstrate promise, they
+            often incur significant latency and cost due to complex multi-step reasoning and
+            relying on closed-source LLMs. Alternatively, traditional code ranking models,
+            typically optimized for query-to-code or code-to-code retrieval, struggle with the
+            verbose and failure-descriptive nature of issue localization queries. To bridge this
+            gap, we introduce S WE R ANK1 , an efficient and effective retrieve-and-rerank frame-
+            work for software issue localization. To facilitate training, we construct S WE L OC,
+            a large-scale dataset curated from public GitHub repositories, featuring real-world
+            issue descriptions paired with corresponding code modifications. Empirical results
+            on SWE-Bench-Lite and LocBench show that S WE R ANK achieves state-of-the-art
+            performance, outperforming both prior ranking models and costly agent-based
+            systems using closed-source LLMs like Claude-3.5. Further, we demonstrate S WE -
+            L OC’s utility in enhancing various existing retriever and reranker models for issue
+            localization, establishing the dataset as a valuable resource for the community.
+
+
+1       I NTRODUCTION
+
+The scale and complexity of modern software systems continue to grow exponentially, with a
+significant portion of development effort dedicated to identifying and resolving software issues. This
+has fueled growth in automated software issue fixing (Cognition AI, 2024), with recent LLM-based
+patch generation (Yang et al., 2024a; Gauthier, 2024) solving real-world issues on benchmarks such
+as SWE-Bench (Jimenez et al., 2023), and commercial copilots integrating “one-click” quick-fix
+suggestions directly into IDEs (Microsoft, 2023; Cursor, 2025; Windsurf, 2025). Central to the
+process of fixing software issues is the task of issue localization: accurately identifying where in the
+codebase the necessary changes should be made. This involves pinpointing the specific files, classes,
+or functions relevant to a given issue description, typically provided in natural language (e.g., a bug
+report). Effective localization is critical; without correctly identifying the relevant code segments,
+any subsequent attempt at automated repair is likely to fail or, worse, introduce new faults.
+Given the importance of localization, recent work treats it as an agentic reasoning problem (Yao
+et al., 2023) and has investigated the use of sophisticated LLM-based agents (Yang et al., 2024b;
+Yu et al., 2025; Chen et al., 2025) that issue commands such as ‘read-file’, ‘grep’ and ‘traverse-
+graph’ to iteratively explore codebases, navigate file structures, search for code patterns, and analyze
+dependencies. While powerful, these agent-based compound systems often involve multiple rounds
+of interaction (≈7–10 on average) with large models and complex reasoning processes, which can
+incur considerable API costs (≈$0.66 per example with Claude-3.5) at high latency. Moreover, agent
+traces are brittle: they rely on temperature sampling and require complex tool orchestration.
+An alternative, more efficient strategy is to frame issue localization as an information retrieval
+problem, specifically using code ranking models (Yue et al., 2021; Zhang et al., 2024; Suresh
+    ∗
+        Equal Contribution. Work done during Revanth’s internship at Salesforce AI Research.
+    1
+        Code and models are available here: https://github.com/SalesforceAIResearch/SweRank
+
+
+                                                      1
+Published as a conference paper at ICLR 2026
+
+
+
+
+et al., 2024). Such models can directly rank candidate code snippets (e.g., functions or files)
+based on their relevance to a given natural language query, and quickly score and sort potential
+locations within a large codebase. However, prior code ranking models are still inferior in per-
+formance as they have predominantly been optimized for tasks distinct from issue localization.
+These typically include query-to-code retrieval (Li et al., 2024a), which aims to find code im-
+plementing a described functionality, and code-to-code retrieval (Wang et al., 2023a; Li et al.,
+2024b), focused on identifying semantically similar code fragments. The task of issue localiza-
+tion presents unique characteristics; input queries (issue descriptions) are often substantially more
+verbose than typical NL-to-code queries2 and, more crucially, issues tend to describe observed
+erroneous behavior or system failures rather than specifying desired functionality. This fundamental
+difference in query nature and intent suggests that models trained on conventional code retrieval
+data (Husain et al., 2019; Suresh et al., 2024) may not be optimally suited for issue localization.
+
+To bridge this gap, we introduce S WE R ANK, a code
+ranking framework trained specifically for software
+issue localization. S WE R ANK employs a standard
+yet effective retrieve-and-rerank architecture, compris-
+ing two core components: (1) S WE R ANK E MBED, a
+bi-encoder embedding model serving as the code re-
+triever; and (2) S WE R ANK LLM, an instruction-tuned
+LLM serving as a code reranker. To train S WE R ANK,
+we construct S WE L OC, a new large-scale issue local-
+ization dataset curated from public Github repositories,
+providing realistic training examples. S WE R ANK E M -
+BED is trained using a contrastive objective, where the
+issue descriptions serve as queries, the known local-
+ized functions act as positive examples, and carefully Figure 1: Comparison of localization perfor-
+mined code snippets from the same repository func- mance versus cost per instance on SWE-Bench-
+tion as hard negatives. Subsequently, S WE R ANK LLM Lite. Our proposed S WE R ANK E MBED retriever
+is trained as a list-wise reranker (Reddy et al., 2024); and S WE R ANK LLM reranker models achieve su-
+it takes as input the issue description alongside the perior accuracy at a significantly lower cost com-
+                                                         pared to agent-based localization methods.
+top-K candidates retrieved by S WE R ANK E MBED and
+predicts an improved ranking permutation, thereby enhancing the final localization.
+Empirical results demonstrate that S WE R ANK achieves state-of-the-art performance for file, module
+and function-level localization on Swe-Bench-Lite (Jimenez et al., 2023) and LocBench (Chen et al.,
+2025). Further, we show that S WE R ANK, built on open-source models, has a considerably better
+performance to cost ratio compared to agent-based approaches that employ closed-source LLMs like
+Claude-3.5 (Anthropic, 2023), as illustrated in Figure 1. Finally, we demonstrate the effectiveness of
+our S WE L OC data by showing that it consistently improves localization performance when used for
+finetuning a variety of text and code-pretrained retriever and reranker models.
+
+
+2       R ELATED W ORK
+
+2.1      S OFTWARE I SSUE L OCALIZATION
+
+Software issue localization or Fault Localization (FL) aims to identify the specific code locations
+responsible for reported bugs. Traditional fault localization methods (Wong et al., 2016) can be
+grouped into spectrum-based and program-analysis approaches. Spectrum-based fault localization
+(SFL) (de Souza et al., 2016; Amario de Souza et al., 2024) statistically associates test outcomes
+with executed code elements to rank statements or functions by their ‘suspiciousness’ based on
+passing and failing test coverage. Complementary static and dynamic analyses exploit program
+structure–through call-graph traversal (Adhiselvam et al., 2015), dependency analysis (Elsaka, 2017),
+or program slicing (Soremekun et al., 2021)–to constrain the search space of potential bug locations.
+While these methods provide a statistical basis for finding faults, they require precise program models
+and cannot leverage the rich natural language context in bug reports.
+    2
+        460 tokens in SWE-Bench (Jimenez et al., 2023) issues vs 12 tokens in CSN (Li et al., 2024a) queries.
+
+
+                                                        2
+Published as a conference paper at ICLR 2026
+
+
+
+
+       Figure 2: Overview of S WE L OC data construction pipeline, illustrating the three main stages.
+
+
+Modern approaches instead use LLM-based agent frameworks that treat bug localization as a planning
+and searching problem. AgentFL (Qin et al., 2024) incorporates a multi-agent system with a three step
+procedure involving interpreting the bug context, traversing the codebase and verifying the suspected
+fault. OpenHands (Wang et al., 2025) and SWE-Agent (Yang et al., 2024b) use bash commands
+or custom interfaces to navigate repositories and access files. Other agentic systems combine IR
+with tool use: MoatlessTools (Örwall, 2024) integrates a semantic code search engine into an agent’s
+loop to guide it to relevant files. More recently, LocAgent (Chen et al., 2025) constructs a graph
+of the codebase for an LLM agent to do multi-hop reasoning over code dependencies. While these
+agent-driven approaches have achieved impressive results, they incur substantial costs and have high
+latency. Agent-based methods must orchestrate multiple steps of reasoning and tool use, which makes
+them brittle; a single failure in the chain (e.g., a misleading intermediate query or an incomplete
+code observation) can derail the entire localization process. S WE R ANK instead formulates issue
+localization as a single-shot ranking problem, which is highly efficient and cost-effective.
+
+2.2    C ODE R ANKING
+
+Transformer-based code ranking models (Wang et al., 2023c; Zhang et al., 2024; Günther et al., 2023;
+Suresh et al., 2024) have set state-of-the-art on a variety of code retrieval tasks (Li et al., 2024a;b) by
+learning joint embeddings of text and code. Wang et al. (2023c) and Zhang et al. (2024) learn improved
+code representations by incorporating a mix of training objectives, such as span denoising, text-code
+matching and causal LM pretraining, over large-scale code corpora such as CodeSearchNet (Husain
+et al., 2019) and The Stack (Kocetkov et al., 2022). Suresh et al. (2024) improve the contrastive
+training process between function snippets and associated doc-strings with better consistency filtering
+and harder negative mining. Liu et al. (2024b) incorporate multi-task contrastive data that includes
+code contest generation (Billah et al., 2024), code summarization (Sontakke et al., 2022), code
+completion (Liu et al., 2024a), code translation (Pan et al., 2024) and code agent conversation (Jin
+et al., 2024). However, prior code ranking models rarely include error logs in their training data and
+are not optimized for issue localization, where queries are verbose bug reports rather than precise
+functionality requests. In contrast, S WE R ANK is explicitly trained on S WE L OC, a new automatically
+collected set of real-world issue reports paired with known buggy functions. By optimizing a bi-
+encoder retriever and a listwise LLM reranker on this task-specific data, S WE R ANK directly aligns
+verbose bug descriptions with faulty code, thereby improving localization accuracy.
+
+
+3     S WE L OC : I SSUE L OCALIZATION DATA
+
+Existing code retrieval datasets (Husain et al., 2019; Suresh et al., 2024) are generally valuable for
+tasks like NL-to-code search which mainly requires functionality matching. However, they are sub-
+optimal for training models aimed at software issue localization. The nature of software issues–often
+detailed descriptions of failures rather than concise functional specifications–necessitates a dataset that
+accurately reflects this challenge of precisely identifying the problematic functions. To address this
+gap and provide a suitable training ground for our S WE R ANK framework, we constructed S WE L OC,
+a novel large-scale dataset specifically curated for the task of localizing code snippets relevant to
+software issues. S WE L OC is derived from real-world software development activities captured in
+public GitHub repositories. Our methodology comprises three main phases: (1) identifying and
+filtering relevant pull requests (PRs) from popular Python repositories (§3.1), (2) processing these
+
+
+                                                     3
+Published as a conference paper at ICLR 2026
+
+
+
+
+Figure 3: (Left) Distribution of query lengths in the S WE L OC dataset. The red dashed line indicates a mean
+query length of 382.56 tokens, underscoring the detailed nature typical of issue reports. (Right) Distribution of
+the number of (a) files, (b) modules, and (c) functions modified per GitHub issue. This highlights that while many
+localizations are concentrated, a significant number span multiple code units, particularly at finer granularities.
+
+
+
+PRs to extract issue descriptions paired with their corresponding code modifications (§3.2), and (3)
+applying consistency filtering and hard-negative mining to enhance the quality of training instances
+(§3.3). An overview of this process is shown in Figure 2.
+
+3.1    I DENTIFYING R ELEVANT PR S
+
+Our data collection involves selecting the repositories associated with the top 11,000 PyPI packages
+on GitHub. To ensure repository quality and relevance to our task, we apply several filtering criteria.
+Repositories are required to contain at least 80% Python code. To prevent data leakage and overlap
+with existing benchmarks, we exclude repositories already present in SWE-Bench (Jimenez et al.,
+2023) and LocBench (Chen et al., 2025). Finally, we perform deduplication based on source code
+overlap to remove near-identical repositories. This process results in a curated set of 3387 repositories.
+Following the SWE-Bench methodology, we identify pull requests (PRs) within these repositories
+that (1) resolve a linked GitHub issue and (2) include modifications to test files, indicating the issue
+resolution was verified. For each such PR, we collect the issue description and the codebase snapshot
+at the PR’s base commit. This procedure results in 67,341 initial (PR, codebase) pairs. Figure 3
+provides further details on the dataset’s composition, including query and repository edit distributions.
+
+3.2    L OCALIZATION P ROCESSING
+
+Using the collected (PR, codebase) pairs, we create contrastive training data in the form of ⟨query,
+positive, negatives⟩ tuples. For each tuple, the issue description serves as the query. Each function
+modified within the PR is designated as a positive example, corresponding to a distinct training
+instance. Thus, a PR modifying N functions yields N training instances. The negatives for each
+instance come from the unmodified functions within the corresponding codebase. This initial set of
+instances are further refined via consistency filtering and hard-negative mining, as described next.
+
+3.3    C ONSISTENCY F ILTERING AND H ARD N EGATIVES
+
+The quality of ⟨query, positive, negatives⟩ tuples used for training significantly impacts the ranking
+model performance (Suresh et al., 2024). Effective contrastive learning requires relevant positives
+and challenging negatives (semantically similar to the positive but irrelevant to the query). However,
+issue descriptions in open-source repositories can be vague, leading to noisy signals for relevance
+between the issue descriptions and associated code modifications when directly used for training.
+To mitigate this, we employ filtering and mining techniques following recent work (Günther et al.,
+2023; Suresh et al., 2024). First, we apply top-K consistency filtering (Suresh et al., 2024) to retain
+only instances where the positive code snippet is semantically close to the query relative to other code
+snippets in the repository. Formally, given an instance i with issue description ti , a positive function
+ci , and the set of other unrelated functions Fi in the repository, we use a pre-trained embedding model
+(C ODE R ANK E MBED (Suresh et al., 2024)) to compute similarities between ti , ci and all functions in
+Fi . Instance i is retained only if ci ranks within the top K functions in Fi , based on similarity to ti .
+We set K = 20, with ablation studies in §5.3.1.
+
+
+                                                        4
+Published as a conference paper at ICLR 2026
+
+
+
+
+Beyond filtering for relevance of positive pairs, incorporating challenging negatives is crucial for
+enabling the model to distinguish between semantically similar instances (Moreira et al., 2024).
+To this end, we employ a hard negative mining strategy that leverages the previously computed
+similarities to select a set of hard negatives Bi = {c−  M                                         −
+                                                      j }j=1 for each instance i. These negatives cj
+are chosen from Fi such that they are among the top M (=15) most similar functions to the query ti .
+
+4     S WE R ANK M ETHODOLOGY
+In this section, we present our proposed ranking framework for software issue localization. S WE R ANK
+adopts a two-stage retrieve-and-rerank approach with two key components: (1) S WE R ANK E MBED, a
+bi-encoder retriever that efficiently narrows down candidate code snippets from large codebases; and
+(2) S WE R ANK LLM, a listwise LLM reranker that refines these initial results for improved localization
+accuracy. Next, we elaborate on the architecture and training objectives for these components.
+
+4.1   S WE R ANK E MBED
+
+The retriever component, S WE R ANK E MBED, utilizes a bi-encoder architecture (Reimers & Gurevych,
+2019) to generate dense vector representations for GitHub issues and code functions within a shared
+embedding space. Let (ti , c+ i ) represent a positive pair from the S WE L OC dataset, consisting of an
+issue ti and the corresponding code function modified c+   i . The bi-encoder maps these to embeddings
+(hi , h+
+       i ), derived from  the last  hidden  layer of the encoder.   For a training
+                                                                            Sn batch     of size N , let
+                                                                                    − M
+H = {h+     }N
+          i i=1  denote the set  of positive code embeddings.    Let H B =    i=1 {h  }
+                                                                                    ij j=1 be the set of
+embeddings for the M hard negatives mined for each issue ti in the batch (as described in §3.3).
+S WE R ANK E MBED is trained using an InfoNCE contrastive loss (Oord et al., 2018). The objective
+encourages the embedding hi of an issue to have a higher similarity with its corresponding positive
+code embedding h+                                                +
+                 i , compared to its similarity with all other hk embeddings (k ̸= i) and all hard
+                      −
+negative embeddings hkj within the batch. The loss for a single positive pair (hi , h+
+                                                                                     i ) is:
+                                                                       !
+                                                 exp(hi · h+ i )
+                          LCL = − log P                                                         (1)
+                                            hk ∈(HB ∪H) exp(hi · hk )
+
+The denominator sums over the positive embedding h+  i itself and N (M + 1) − 1 negative embeddings
+relative to hi . During inference, candidate code functions for a given issue description are ranked
+based on the cosine similarity between their respective embeddings and the issue embedding.
+
+4.2   S WE R ANK LLM
+
+For the reranking stage, we employ S WE R ANK LLM, an instruction-tuned LLM for reranking.
+S WE R ANK LLM adopts a listwise ranking approach (Pradeep et al., 2023b), which offers better
+performance than pointwise methods by considering the relative relevance of candidates. Typically,
+listwise LLM rerankers are trained to process an input consisting of the query and a set of candidate
+documents, each associated with a unique identifier. The model’s training objective is then to generate
+the full sequence of identifiers, ordered from most to least relevant according to the ground-truth
+ranking. However, since S WE L OC does not provide a ground-truth ranking among the negative
+functions for the issue ti , generating a complete target permutation for training is not feasible.
+To adapt listwise reranking training to our setting where only the positive is known, we modify
+                                                       |D|
+the training objective. Formally, let D := {di }i=1 be a training dataset of triplets, where each
+                          − M
+sample di := (ti , ci , {ci,j }j=1 ) includes a GitHub issue ti , a relevant positive code c+
+                    +
+                                                                                             i , and a set
+                                       − M
+of M irrelevant negative codes {ci,j }j=1 . We first assign a unique numerical identifier from 1 to
+                                              − M
+M +1) to each function in the set c+                         +
+                                       i ∪ {ci,j }j=1 . Let Ii be the identifier assigned to the positive
+           +
+function ci . Instead of training the model to predict the full ranked list of identifiers, we train it
+to correctly generate the identifier corresponding to the single positive function, Ii+ . Thereby, the
+training objective for a given sample di is thus simplified to maximizing the likelihood of the first
+generated (i.e. top-ranked) identifier:
+                                       LLM = − log(Pθ (Ii+ |x))                                       (2)
+
+
+                                                    5
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                                                      File (%)             Module (%)      Function (%)
+ Type         Method                Model
+                                                              Acc@1   Acc@3      Acc@5   Acc@5   Acc@10   Acc@5   Acc@10
+
+              MoatlessTools         GPT-4o                    73.36    84.31     85.04   74.82    76.28   57.30    59.49
+              Örwall (2024)        Claude-3.5                72.63    85.77     86.13   76.28    76.28   64.60    64.96
+              SWE-agent             GPT-4o                    57.30    64.96     68.98   58.03    58.03   45.99    46.35
+              Yang et al. (2024b)   Claude-3.5                77.37    87.23     90.15   77.74    78.10   64.23    64.60
+ Agent
+              Openhands             GPT-4o                    60.95    71.90     73.72   62.41    63.87   49.64    50.36
+              Wang et al. (2025)    Claude-3.5                76.28    89.78     90.15   83.21    83.58   68.25    70.07
+                                    Qwen2.5-7B(ft)            70.80    84.67     88.32   81.02    82.85   64.23    71.53
+              LocAgent
+                                    Qwen2.5-32B(ft)           75.91    90.51     92.70   85.77    87.23   71.90    77.01
+              Chen et al. (2025)
+                                    Claude-3.5                77.74    91.97     94.16   86.50    87.59   73.36    77.37
+              BM25 (Robertson et al., 1994)                   38.69    51.82     61.68   45.26    52.92   31.75    36.86
+              Jina-Code-v2 (161M) (Günther et al., 2023)     43.43    71.17     80.29   63.50    72.63   42.34    52.19
+              Codesage-large-v2 (1.3B) (Zhang et al., 2024)   47.81    69.34     78.10   60.58    69.71   33.94    44.53
+ Retriever    CodeRankEmbed (137M) (Suresh et al., 2024)      52.55    77.74     84.67   71.90    78.83   51.82    58.76
+              SFR-Embedding-2 (7B) (Meng et al., 2024)        58.03    80.29     83.94   70.07    79.20   56.20    64.23
+              GTE-Qwen2-7B-Instruct (7B) (Li et al., 2023)    65.33    82.85     89.78   76.28    83.58   63.14    70.44
+              S WE R ANK E MBED -S MALL (137M) (Ours)         66.42    86.50     90.88   79.56    85.04   63.14    74.45
+              S WE R ANK E MBED -L ARGE (7B) (Ours)           72.63    91.24     94.16   84.31    89.78   71.90    82.12
+              CodeRankLLM (7B) (Suresh et al., 2024)          72.99    89.78     93.80   85.04    90.88   71.90    83.58
+              GPT-4.1                                         82.12    95.62     97.08   93.07    93.43   81.75    87.96
+ + Reranker   S WE R ANK LLM-S MALL (7B) (Ours)               78.10    92.34     94.53   89.05    92.70   79.56    86.13
+              S WE R ANK LLM-L ARGE (32B) (Ours)              83.21    94.89     95.99   90.88    93.43   81.39    88.69
+
+Table 1: Performance (in %) on SWE-Bench-Lite. The rerankers use S WE R ANK E MBED -L ARGE as the retriever.
+ Gray corresponds to results with closed-source models. Best retriever numbers are in blue, while best overall
+numbers (except GPT-4.1) are in bold.
+
+where x is the input prompt constructed from the issue ti and the set of candidate functions c+
+                                                                                              i ∪
+{c−  } M
+  i,j j=1 along with their assigned identifiers, and Pθ represents the listwise LLM reranker.
+During training, we omit the end-of-sequence token after predicting Ii+ to retain the model’s capability
+to generate full ranked lists for inference, as required by the listwise format. As we show later in our
+experiments in §5.3.2, our approach enables finetuning any listwise reranker for the software issue
+localization task, without needing the full candidate ranking ordering for training supervision.
+
+5     E XPERIMENTS
+
+The experiments compare S WE R ANK’s performance against state-of-the-art agent-based localization
+methods, and other code ranking models (§5.2). Furthermore, we investigate the impact of our
+S WE L OC dataset, analyzing how its quality controls (such as consistency filtering) and size influence
+model performance (§5.3.1), and examining its generalizability by evaluating effectiveness in fine-
+tuning various pre-existing retriever and reranker models for the issue localization task (§5.3.2).
+
+5.1      S ETUP
+
+Model Training: We train the S WE R ANK models in two sizes: small and large. All models
+are finetuned using our S WE L OC dataset. S WE R ANK E MBED -S MALL is initialized with CodeR-
+ankEmbed (Suresh et al., 2024), a SOTA 137M code embedding model, while the large variant is
+initialized with GTE-Qwen2-7B-Instruct (Li et al., 2023), a 7B parameter text embedding model
+employing Qwen2-7B-Instruct as its encoder. The small version of S WE R ANK LLM is initialized
+with C ODE R ANK LLM (Suresh et al., 2024), a 7B parameter code-pretrained listwise reranker. The
+large version is initialized with Qwen-2.5-32B-Instruct that is pretrained using text listwise reranking
+data (Pradeep et al., 2023b). More details in Appendix A.
+
+Baselines: Our primary comparison is against prior agent-based localization methods. Specifically,
+we include OpenHands (Wang et al., 2025), SWE-Agent (Yang et al., 2024b), MoatlessTools (Örwall,
+2024) and LocAgent (Chen et al., 2025), the current SOTA agent-based approach. Notably, these
+methods predominantly use closed-source models, with LocAgent also finetuning open-source models
+
+
+                                                                 6
+Published as a conference paper at ICLR 2026
+
+
+
+
+for this task. For the retrieve-and-rerank framework, we compare S WE R ANK E MBED -S MALL against
+BM25 (Robertson et al., 1994) and several code embedding models of comparable size, including Jina-
+Code-v2 (Günther et al., 2023), Codesage-large-v2 (Zhang et al., 2024), and CodeRankEmbed (Suresh
+et al., 2024). For the 7B parameter embedding model comparison, we include GTE-Qwen2-7B-
+Instruct, which ranks third on the MTEB leaderboard (Muennighoff et al., 2023) at the time of
+evaluation. For the reranker comparison, we include C ODE R ANK LLM and other closed source-
+models such as GPT-4.1. Due to the larger size of LocBench, comparisons on this benchmark are
+limited to a subset of the best-performing baselines.
+
+Datasets & Metrics: We evaluate on SWE-Bench-Lite (Jimenez et al., 2023) and LocBench (Chen
+et al., 2025). Following Suresh et al. (2024), we exclude examples from SWE-Bench-Lite where no
+existing functions were modified by the patch, resulting in 274 retained examples out of 300. While
+SWE-Bench-Lite primarily consists of bug reports and feature requests, LocBench ( 560 examples)
+also includes security and performance issues. Consistent with Chen et al. (2025), we measure
+localization performance at three granularities: file, module (class) and function, with Accuracy at
+k (Acc@k) as the evaluation metric. This metric deems localization successful if all relevant code
+locations are correctly identified within the top-k results. The relevance score for a specific file or
+module is determined by the maximum score of any function contained within that file or module.
+
+5.2     L OCALIZATION R ESULTS
+
+Table 1 compares performance of different localization methods on the SWE-Bench-Lite benchmark.
+The results indicate that our S WE R ANK models surpasses the performance of all evaluated agent-
+based methods. Furthermore, the S WE R ANK E MBED -S MALL model, despite its relatively small
+size of 137M parameters, demonstrates highly competitive performance, outperforming prior 7B
+parameter embedding models. Notably, S WE R ANK E MBED -L ARGE achieves higher Acc@10 for
+function localization than LocAgent with Claude-3.5. Employing the S WE R ANK LLM reranker
+subsequently enhances the retriever’s output, establishing a new SOTA for localization performance
+on this benchmark across all granularities. Qualitative examples are provided in Appendix H.
+Table 2 shows results on LocBench. A sim-
+ilar trend is observed, with the large variants
+of S WE R ANK E MBED and S WE R ANK LLM set-
+ting new SOTA performance. Figure 4 pro-
+vides a detailed breakdown of localization ac-
+curacy across the four distinct difficulty cate-
+gories within LocBench. Despite being primar-
+ily trained with bug reports in S WE L OC, the Figure 4: Localization performance across different
+S WE R ANK models demonstrate impressive gen- categories within LocBench. S WE R ANK considerably
+eralizability across other categories.           outperforms Agent-based methods using Claude-3.5.
+
+5.3     A NALYSIS
+
+Our analysis presented in this section aims to demonstrate the following key points: 1) the impact of
+S WE L OC data quality and size on final model performance (§5.3.1); 2) the utility of S WE L OC for
+finetuning various retriever and reranker models (§5.3.2; and 3) the cost-effectiveness of the proposed
+S WE R ANK framework (§5.3.3). Unless otherwise mentioned, the results are on SWE-Bench-Lite.
+
+5.3.1    DATA Q UALITY AND S IZE
+Public GitHub repositories, as a source for contrastive data, often contain noisy instances. This
+study first examines the effectiveness of consistency filtering (§3.3), specifically the influence of
+the positive-rank threshold, K. This parameter dictates the minimum rank of the instance’s positive
+(relative to negatives, based on similarity with the issue description) for inclusion of the instance in
+the training set. Increasing K relaxes the filtering, yielding more training instances but potentially
+introducing more noise. As shown in Figure 5a, finetuning S WE R ANK E MBED -S MALL with S WE L OC
+data filtered by different K values reveals that optimal performance is achieved with a moderate K
+(e.g., K=20), striking a balance between instance quality and dataset size. The absence of filtering
+(K=None) proves detrimental as performance drops after finetuning compared to pre-trained model.
+
+
+                                                   7
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                                      File (%)          Module (%)          Function (%)
+Method                    Loc Model
+                                                  Acc@5   Acc@10    Acc@10    Acc@15     Acc@10    Acc@15
+Agentless                Claude-3.5               67.50     67.50     53.39     53.39     42.68     42.68
+OpenHands                Claude-3.5               79.82     80.00     68.93     69.11     59.11     59.29
+SWE-agent                Claude-3.5               77.68     77.68     63.57     63.75     51.96     51.96
+                       Qwen2.5-7B(ft)             78.57     79.64     63.04     63.04     51.43     51.79
+LocAgent
+                         Claude-3.5               83.39     86.07     70.89     71.07     59.29     60.71
+                     CodeRankEmbed (137M)         74.29     80.36     63.93     67.86     47.86     50.89
+                   GTE-Qwen2-7B-Instruct (7B)     75.54     82.50     67.14     71.61     51.79     57.14
+Retriever
+               S WE R ANK E MBED -S MALL (137M)   80.36     84.82     71.43     75.00     58.57     63.39
+                 S WE R ANK E MBED -L ARGE (7B)   82.14     86.96     75.54     78.93     63.21     67.32
+                      CodeRankLLM (7B)            83.93     88.21     76.96     80.89     64.64     69.29
+                           GPT-4.1                85.89     88.75     79.64     82.50     71.61     74.64
++ Reranker      S WE R ANK LLM-S MALL (7B)        85.54     88.39     79.11     82.14     69.46     74.46
+                S WE R ANK LLM-L ARGE (32B)       86.61     89.82     81.07     83.21     71.25     76.25
+
+Table 2: Performance (in %) on LocBench. The rerankers use S WE R ANK E MBED -L ARGE as the retriever.
+ Gray correspond to results with closed-source models. Best retriever model numbers are in blue, while best
+overall numbers (except GPT-4.1) are in bold.
+
+
+
+
+(a) While accuracy improves from doing consistency filtering,
+i.e. discarding instances where the positive’s rank among (b) All metrics show a general upward trend as
+negatives is >K, no filtering (K=None) hurts performance. the percentage of training data (K=20) increases.
+
+ Figure 5: Impact of (a) training data filtering and (b) data size on S WE R ANK E MBED -S MALL performance.
+
+
+Controlling for data quality (by fixing K=20), the impact of dataset size is investigated. Figure 5b
+illustrates that training with varying proportions of the filtered data yields considerable performance
+improvements, even with only 5% of the data. Generally, larger dataset sizes correspond to further
+performance gains. These experiments underscore the significance of both data quality and quan-
+tity, demonstrating that merely increasing data volume without quality control can be detrimental.
+Appendix §E further examines the impact of negative hardness on model performance.
+
+5.3.2       C HOICE OF R ETRIEVER AND R ERANKER
+
+Here, we demonstrate the effectiveness of S WE L OC
+                                                         Base Retriever     Pretrain    Func. Acc@10 (%)
+by showing improvements for a variety of retriever
+and reranker models from finetuning. First, the follow- CodeRankEmbed English+Code 59.5→72.3 (+12.8)
+ing embedding models, pre-trained on different data Arctic-Embed            English     53.7→71.9 (+17.4)
+types, are finetuned for one epoch on S WE L OC: Arctic- Arctic-Embed-v2.0 Multilingual  62.0→70.1 (+8.1)
+Embed (Merrick et al., 2024), primarily pre-trained
+                                                         Table 3: Accuracy (Before→After) from fine-
+on English text retrieval data; CodeRankEmbed, pre- tuning different retrievers with S WE L OC data.
+trained on 22 million NL-to-Code examples (Suresh
+et al., 2024); and Arctic-Embed-v2.0 (Yu et al., 2024), pre-trained on a mix of English and multi-
+lingual data. From Table 3, we see all models showing significant performance improvement from
+finetuning. Notably, models that initially performed weaker (e.g., Arctic-Embed) showed greater
+gains. This outcome validates that S WE L OC can substantially improve the performance of any
+embedding model for software issue localization.
+
+
+                                                     8
+Published as a conference paper at ICLR 2026
+
+
+
+
+Next, text- and code-instruction-tuned LLMs of Base LLM Reranker Func. Acc@5 (%) Func. Acc@10 (%)
+different sizes from the Qwen2.5 family (Yang
+et al., 2024c; Hui et al., 2024) are finetuned as Qwen-2.5-Text (32B) 77.0→81.4 (+4.4) 82.5 →86.1 (+3.6)
+listwise LLM rerankers using S WE L OC data. Qwen-2.5-Code (32B) 76.3→79.9 (+3.6) 81.8 →84.7 (+2.9)
+Since we only apply loss on the first genera- Qwen-2.5-Text (7B) 75.2→75.6 (+0.4) 81.4 →82.5 (+1.1)
+tion token, to ensure compatibility with the list- Qwen-2.5-Code (7B) 75.5→75.9 (+0.4) 81.0 →83.6 (+2.6)
+wise output format, all models were initially pre- Qwen-2.5-Text (3B) 68.3→73.7 (+4.6) 76.6→82.5 (+5.9)
+trained on listwise text reranking data (Pradeep Qwen-2.5-Code (3B) 71.2→71.9 (+0.7) 80.3→81.0 (+0.7)
+et al., 2023b), which provides the full ranking Table 4: Localization accuracy (Before→After) from
+order to use for supervision. The results, shown finetuning different listwise rerankers with S WE L OC.
+in Table 4, indicate that rerankers across differ-
+ent model sizes universally benefit from finetuning on S WE L OC. An interesting observation is that the
+code-pretrained model performs marginally better at the 7B scale, while the text-pretrained models
+achieve better results at the 3B and 32B scales. Results with finetuning Llama-3.1 are in Appendix B.
+
+5.3.3    I NFERENCE C OST A NALYSIS
+Agent-based localization approaches typically involve                                                 Acc@10
+                                                                                            Cost($) ↓        ↑
+multiple iterations, each requiring extensive chain-of- Method Model                                   Cost
+thought generation (Wang et al., 2023b), incurring consid- SWE-agent GPT-4o                   0.46       0.8
+erable cost at inference. In contrast, S WE R ANK offers sig-          Claude-3.5             0.67       1.0
+
+nificant cost-effectiveness as the S WE R ANK LLM reranker Openhands GPT-4o                   0.83       0.6
+only needs to generate output candidate identifiers to deter-          Claude-3.5             0.79       0.9
+
+mine the ranking order. Furthermore, the S WE R ANK E M -              Claude-3.5             0.66       1.2
+BED output embeddings can be pre-computed, resulting          LocAgent Qwen2.5-7B(ft)         0.05      13.2
+                                                                       Qwen2.5-32B(ft)        0.09       8.6
+in negligible extra cost. Table 5 compares the inference
+costs of S WE R ANK LLM with other agent-based meth-                   GPT-4.1                0.16       5.9
+
+ods. Clearly, agent-based approaches, often relying on Reranker S WE R ANK LLM (7B) 0.011               79.0
+                                                                       S WE R ANK LLM (32B)  0.015      57.5
+closed-source models for better performance, are highly
+cost-intensive. S WE R ANK is substantially cheaper while Table 5: S WE R ANK LLM has considerably
+providing significantly better performance, with up to 6X better inference cost-efficiency than agent-
+better performance-cost tradeoffs compared to LocAgent. based methods while being more performant.
+
+5.3.4    I MPACT ON D OWNSTREAM I SSUE R ESOLUTION
+This section analyzes the impact of improved localization on
+downstream code repair performance. To evaluate issue res- Localization File Acc@1 Repair Pass@1
+olution, we utilize SWE-Fixer (Xie et al., 2025), a two-step SWE-Fixer         69.7         21.0
+pipeline consisting of code file retrieval (localization) followed LocAgent    78.5         22.6
+by code editing. We compare the repair outcomes on SWE- SWERank                83.2         24.5
+Bench-Lite when employing different localization methods: the Oracle           100          25.9
+native localization mechanism of SWE-Fixer, LocAgent (with
+Claude-3.5), our S WE R ANK (large variant), and an oracle. The Table 6: Impact of localization accu-
+oracle simulates perfect localization by using the ground-truth racy on downstream issue resolution.
+edited file, thereby providing an upper bound for the repair framework. From Table 6, we see that
+better localization provided by S WE R ANK yields improved issue resolution, with oracle results
+showing that repair performance is currently constrained by the code editing model.
+
+5.3.5    P ERFORMANCE A NALYSIS BY I SSUE C OMPLEXITY
+                                                                                           SWE-Bench-Lite                                                                         LocBench
+Aggregate metrics often obscure per-
+                                                                                                                                                    80
+formance variance on complex issues.
+                                            Function Localization Acc@10
+
+
+
+
+                                                                                                                     Function Localization Acc@10
+
+
+
+
+                                                                           80
+                                                                                                                                                    70
+To address this, we stratify the test set                                  60                                                                       60
+                                                                                                                                                    50
+by num gold (the number of functions                                       40                                                                       40
+modified in the ground truth patch) as                                                                                                              30
+                                                                           20                                                                       20
+a proxy for issue complexity. We com-                                                                                                               10
+pare our approach against LocAgent                                          0                                                                        0
+                                                                                         Gold=1         Gold=2-3                                           Gold=1          Gold=2-3            Gold=4-5     Gold>5
+                                                                                            Issue Complexity                                                                   Issue Complexity
+and Gemini-Embedding, with results                                              LocAgent (Claude 3.5)     Gemini-Embedding                               SweRankEmbed (137M)          SweRankEmbed (7B)   +SweRankLLM (32B)
+
+summarized in Figure 6.                                                    Figure 6: Function Acc@10 breakdown by issue complexity.
+
+                                                                                               9
+Published as a conference paper at ICLR 2026
+
+
+
+
+As expected, performance degrades as the number of modified functions increases. Instances requiring
+changes to > 5 functions are extremely difficult for all models, resulting in single-digit accuracy.
+However, S WE R ANK E MBED -L ARGE demonstrates significantly better scaling on complex issues
+(num gold=2–3) compared to Agentic approaches; on SWE-Bench-Lite, LocAgent drops from 82.0%
+to 47.1%, while our retriever maintains 77.1%. Furthermore, the reranker consistently improves
+performance across all complexity levels, confirming that it successfully captures cross-function
+dependencies that the bi-encoder might miss.
+
+
+5.3.6        P ERFORMANCE A NALYSIS BY L EXICAL AND S EMANTIC OVERLAP
+
+To further dissect the model’s capabilities, we analyzed performance by grouping instances based on
+Lexical Overlap (Rouge-1) and Semantic Overlap (Cosine Similarity).
+
+
+Lexical Overlap. We bucket                                      SWE-Bench-Lite                                                   LocBench
+instances into four groups using                                                                       80
+                                                         Function Localization Acc@10
+
+
+
+
+                                                                                                              Function Localization Acc@10
+                                      80
+the Rouge-1 score between the
+                                                                                                       60
+issue description and the ground-     60
+
+truth localized functions. A high     40                                                               40
+
+Rouge score indicates significant     20                                                               20
+keyword overlap. Figure 7 sum-
+                                       0                                                                0
+marizes the results. We ob-                     0-0.1          0.1-0.15      0.15-0.2    0.2-0.4                  0-0.1     0.1-0.15      0.15-0.2      0.2-0.4
+                                                            Lexical Overlap (Rouge-1)                                     Lexical Overlap (Rouge-1)
+serve that performance generally         LocAgent (Claude 3.5)          Gemini-Embedding      SweRankEmbed (137M)       SweRankEmbed (7B)          +SweRankLLM (32B)
+
+degrades as lexical overlap de-       Figure 7: Performance breakdown by Lexical Overlap (Rouge-1).
+creases. However, even in the
+lowest overlap bucket (0.0–0.1), S WE R ANK E MBED -L ARGE outperforms LocAgent (65.2% vs 60.9%
+on SWE-Bench-Lite), demonstrating that our model does not rely solely on keyword matching.
+Furthermore, S WE R ANK LLM consistently improves performance, with significant gains seen specif-
+ically for instances with low lexical overlap.
+
+
+Semantic Overlap. We also                                      SWE-Bench-Lite                                                     LocBench
+                                     100                                                              100
+categorize instances based on
+                                                         Function Localization Acc@10
+
+
+
+
+                                                                                                              Function Localization Acc@10
+
+
+
+
+the mean cosine similarity (com-       80                                                              80
+
+puted via Gemini-Embedding)            60                                                              60
+of the issue description and           40                                                              40
+the ground-truth functions. As         20                                                              20
+shown in Figure 8, perfor-
+                                        0                                                               0
+mance is directly correlated                  0.65-0.75      0.75-0.775    0.775-0.8    0.8-0.9                0.65-0.75    0.75-0.775    0.775-0.8      0.8-0.9
+                                                     Semantic Overlap (Cosine Similarity)                             Semantic Overlap (Cosine Similarity)
+with semantic overlap, achieving        LocAgent (Claude 3.5)         Gemini-Embedding       SweRankEmbed (137M)         SweRankEmbed (7B)          +SweRankLLM (32B)
+
+near-perfect accuracy for high-              Figure 8: Performance breakdown by Semantic Overlap.
+similarity instances (> 0.8). No-
+tably, S WE R ANK LLM reranker considerably boosts performance over the retriever in low-similarity
+buckets (0.65–0.75), outperforming the multi-turn LocAgent approach. This suggests that while
+agentic tool-use can bridge the semantic gap, our training on S WE L OC—which incorporates hard
+negatives—enables the S WE R ANK framework to learn these non-obvious mappings effectively
+without the cost of agentic inference.
+
+
+6      C ONCLUSION
+
+This paper frames software issue localization as a specialized ranking task and introduces S WE R ANK,
+a highly performant and cost-effective retrieve-and-rerank framework. To effectively train S WE R ANK
+models, we construct S WE L OC, a large-scale contrastive training dataset derived from real-world
+GitHub issues, employing consistency filtering and hard-negative mining for quality. Empirical evalu-
+ations on SWE-Bench-Lite and LocBench demonstrate state-of-the-art localization performance using
+S WE R ANK, significantly outperforming costly closed-source agent-based systems. The introduction
+of S WE L OC dataset provides a valuable resource for advancing research in this domain.
+
+
+                                                                                        10
+Published as a conference paper at ICLR 2026
+
+
+
+
+R EFERENCES
+A Adhiselvam, E Kirubakaran, and R Sukumar. An enhanced approach for software bug localization
+  using map reduce technique based apriori (mrtba) algorithm. Indian Journal of Science and
+  Technology, 8:35, 2015.
+
+Higor Amario de Souza, Marcelo de Souza Lauretto, Fabio Kon, and Marcos Lordello Chaim.
+  Understanding the use of spectrum-based fault localization. Journal of Software: Evolution and
+  Process, 36(6):e2622, 2024.
+
+Anthropic. Claude: Conversational ai by anthropic, 2023. URL https://www.anthropic.com/
+  claude. Accessed: January 21, 2025.
+
+Md Mustakim Billah, Palash Ranjan Roy, Zadia Codabux, and Banani Roy. Are large language
+ models a threat to programming platforms? an exploratory study. In Proceedings of the 18th
+ ACM/IEEE International Symposium on Empirical Software Engineering and Measurement, pp.
+ 292–301, 2024.
+
+Zhaoling Chen, Xiangru Tang, Gangda Deng, Fang Wu, Jialong Wu, Zhiwei Jiang, Viktor Prasanna,
+  Arman Cohan, and Xingyao Wang. Locagent: Graph-guided llm agents for code localization.
+  arXiv preprint arXiv:2503.09089, 2025.
+
+Cognition AI. Devin: The First AI Software Engineer. https://devin.ai/, 2024. Accessed:
+  2025-04-22.
+
+Cursor. Cursor: The AI Code Editor. https://www.cursor.com/, 2025. Accessed: 2025-04-22.
+
+Higor A de Souza, Marcos L Chaim, and Fabio Kon. Spectrum-based software fault localization: A
+  survey of techniques, advances, and challenges. arXiv preprint arXiv:1607.04347, 2016.
+
+E. Elsaka. Chapter three - fault localization using hybrid static/dynamic analysis. volume 105 of
+  Advances in Computers, pp. 79–114. Elsevier, 2017. doi: https://doi.org/10.1016/bs.adcom.2016.12.
+  004. URL https://www.sciencedirect.com/science/article/pii/S0065245816300778.
+
+Paul Gauthier. How aider scored sota 26.3% on swe bench lite — aider, 2024. URL https:
+  //aider.chat/2024/05/22/swe-bench-lite.html. Accessed: January 21, 2025.
+
+Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad
+  Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama 3 herd of
+  models. arXiv preprint arXiv:2407.21783, 2024.
+
+Michael Günther, Georgios Mastrapas, Bo Wang, Han Xiao, and Jonathan Geuter. Jina embeddings:
+ A novel set of high-performance sentence embedding models. In Proceedings of the 3rd Workshop
+ for Natural Language Processing Open Source Software (NLP-OSS 2023), pp. 8–18, 2023.
+
+Michael Günther, Louis Milliken, Jonathan Geuter, Georgios Mastrapas, Bo Wang, and Han Xiao.
+ Jina embeddings: A novel set of high-performance sentence embedding models, 2023. URL
+ https://arxiv.org/abs/2307.11224.
+
+Binyuan Hui, Jian Yang, Zeyu Cui, Jiaxi Yang, Dayiheng Liu, Lei Zhang, Tianyu Liu, Jiajun
+  Zhang, Bowen Yu, Kai Dang, An Yang, Rui Men, Fei Huang, Shanghaoran Quan, Xingzhang
+  Ren, Xuancheng Ren, Jingren Zhou, and Junyang Lin. Qwen2.5-coder technical report. ArXiv,
+  abs/2409.12186, 2024. URL https://api.semanticscholar.org/CorpusID:272707390.
+
+Hamel Husain, Ho-Hsiang Wu, Tiferet Gazit, Miltiadis Allamanis, and Marc Brockschmidt. Code-
+  searchnet challenge: Evaluating the state of semantic code search. arXiv preprint arXiv:1909.09436,
+  2019.
+
+Neel Jain, Ping yeh Chiang, Yuxin Wen, John Kirchenbauer, Hong-Min Chu, Gowthami Somepalli,
+  Brian R. Bartoldson, Bhavya Kailkhura, Avi Schwarzschild, Aniruddha Saha, Micah Goldblum,
+  Jonas Geiping, and Tom Goldstein. Neftune: Noisy embeddings improve instruction finetuning,
+  2023. URL https://arxiv.org/abs/2310.05914.
+
+
+                                                11
+Published as a conference paper at ICLR 2026
+
+
+
+
+Carlos E Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik
+  Narasimhan. Swe-bench: Can language models resolve real-world github issues? arXiv preprint
+  arXiv:2310.06770, 2023.
+
+Hyoungwook Jin, Seonghee Lee, Hyungyu Shin, and Juho Kim. Teach ai how to code: Using large
+  language models as teachable agents for programming education. In Proceedings of the 2024 CHI
+ Conference on Human Factors in Computing Systems, pp. 1–28, 2024.
+
+Denis Kocetkov, Raymond Li, LI Jia, Chenghao Mou, Yacine Jernite, Margaret Mitchell, Car-
+  los Muñoz Ferrandis, Sean Hughes, Thomas Wolf, Dzmitry Bahdanau, et al. The stack: 3 tb of
+  permissively licensed source code. Transactions on Machine Learning Research, 2022.
+
+Aditya Kusupati, Gantavya Bhatt, Aniket Rege, Matthew Wallingford, Aditya Sinha, Vivek Ra-
+  manujan, William Howard-Snyder, Kaifeng Chen, Sham Kakade, Prateek Jain, and Ali Farhadi.
+  Matryoshka representation learning. In S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho,
+  and A. Oh (eds.), Advances in Neural Information Processing Systems, volume 35, pp. 30233–
+  30249. Curran Associates, Inc., 2022. URL https://proceedings.neurips.cc/paper files/
+  paper/2022/file/c32319f4868da7613d78af9993100e42-Paper-Conference.pdf.
+
+Tom Kwiatkowski, Jennimaria Palomaki, Olivia Redfield, Michael Collins, Ankur Parikh, Chris
+  Alberti, Danielle Epstein, Illia Polosukhin, Jacob Devlin, Kenton Lee, et al. Natural questions: a
+  benchmark for question answering research. Transactions of the Association for Computational
+  Linguistics, 7:453–466, 2019.
+
+Jinhyuk Lee, Feiyang Chen, Sahil Dua, Daniel Cer, Madhuri Shanbhogue, Iftekhar Naim, Gus-
+   tavo Hernández Ábrego, Zhe Li, Kaifeng Chen, Henrique Schechter Vera, et al. Gemini embedding:
+   Generalizable embeddings from gemini. arXiv preprint arXiv:2503.07891, 2025.
+
+Xiangyang Li, Kuicai Dong, Yi Quan Lee, Wei Xia, Yichun Yin, Hao Zhang, Yong Liu, Yasheng
+  Wang, and Ruiming Tang. Csn: A comprehensive benchmark for code information retrieval models.
+  arXiv preprint arXiv:2407.02883, 2024a.
+
+Xiangyang Li, Kuicai Dong, Yi Quan Lee, Wei Xia, Yichun Yin, Hao Zhang, Yong Liu, Yasheng
+  Wang, and Ruiming Tang. Coir: A comprehensive benchmark for code information retrieval
+  models. arXiv preprint arXiv:2407.02883, 2024b.
+
+Zehan Li, Xin Zhang, Yanzhao Zhang, Dingkun Long, Pengjun Xie, and Meishan Zhang. Towards
+  general text embeddings with multi-stage contrastive learning. arXiv preprint arXiv:2308.03281,
+  2023.
+
+Tianyang Liu, Canwen Xu, and Julian McAuley. Repobench: Benchmarking repository-level code
+  auto-completion systems. In The Twelfth International Conference on Learning Representations,
+  2024a.
+
+Ye Liu, Rui Meng, Shafiq Joty, Silvio Savarese, Caiming Xiong, Yingbo Zhou, and Semih Yavuz.
+  Codexembed: A generalist embedding model family for multiligual and multi-task code retrieval.
+  arXiv preprint arXiv:2411.12644, 2024b.
+
+Rui Meng, Ye Liu, Shafiq Rayhan Jotya, Caiming Xiong, Yingbo Zhou, and Semih Yavuz.
+  Sfr-embedding-2: Advanced text embedding with multi-stage training, 2024. URL https:
+  //huggingface.co/Salesforce/SFR-Embedding-2 R.
+
+Luke Merrick, Danmei Xu, Gaurav Nuti, and Daniel Campos. Arctic-embed: Scalable, efficient, and
+  accurate text embedding models. arXiv preprint arXiv:2405.05374, 2024.
+
+Microsoft. GitHub Copilot—Your AI pair programmer, 2023. URL https://github.com/
+ features/copilot.
+
+Gabriel de Souza P Moreira, Radek Osmulski, Mengyao Xu, Ronay Ak, Benedikt Schifferer, and
+  Even Oldridge. Nv-retriever: Improving text embedding models with effective hard-negative
+  mining. arXiv preprint arXiv:2407.15831, 2024.
+
+
+                                                12
+Published as a conference paper at ICLR 2026
+
+
+
+
+Niklas Muennighoff, Nouamane Tazi, Loic Magne, and Nils Reimers. Mteb: Massive text embedding
+  benchmark. In Proceedings of the 17th Conference of the European Chapter of the Association for
+  Computational Linguistics, pp. 2014–2037, 2023.
+
+Zach Nussbaum, John X. Morris, Brandon Duderstadt, and Andriy Mulyar. Nomic embed: Training
+  a reproducible long context text embedder, 2024.
+
+Aaron van den Oord, Yazhe Li, and Oriol Vinyals. Representation learning with contrastive predictive
+  coding. In Advances in Neural Information Processing Systems, pp. 10203–10213, 2018.
+
+Rangeet Pan, Ali Reza Ibrahimzada, Rahul Krishna, Divya Sankar, Lambert Pouguem Wassi, Michele
+  Merler, Boris Sobolev, Raju Pavuluri, Saurabh Sinha, and Reyhaneh Jabbarvand. Lost in translation:
+  A study of bugs introduced by large language models while translating code. In Proceedings of the
+  IEEE/ACM 46th International Conference on Software Engineering, pp. 1–13, 2024.
+
+Ronak Pradeep, Sahel Sharifymoghaddam, and Jimmy Lin. Rankvicuna: Zero-shot listwise document
+  reranking with open-source large language models, 2023a. URL https://arxiv.org/abs/2309.
+  15088.
+
+Ronak Pradeep, Sahel Sharifymoghaddam, and Jimmy Lin. Rankzephyr: Effective and robust
+  zero-shot listwise reranking is a breeze! arXiv preprint arXiv:2312.02724, 2023b.
+
+Yihao Qin, Shangwen Wang, Yiling Lou, Jinhao Dong, Kaixin Wang, Xiaoling Li, and Xiaoguang
+  Mao. Agentfl: Scaling llm-based fault localization to project-level context. arXiv preprint
+  arXiv:2403.16362, 2024.
+
+Jeff Rasley, Samyam Rajbhandari, Olatunji Ruwase, and Yuxiong He. Deepspeed: System optimiza-
+   tions enable training deep learning models with over 100 billion parameters. In Proceedings of
+   the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining, pp.
+   3505–3506, 2020.
+
+Revanth Gangi Reddy, JaeHyeok Doo, Yifei Xu, Md Arafat Sultan, Deevya Swain, Avirup Sil, and
+  Heng Ji. First: Faster improved listwise reranking with single token decoding. In Proceedings
+  of the 2024 Conference on Empirical Methods in Natural Language Processing, pp. 8642–8652,
+  2024.
+
+Nils Reimers and Iryna Gurevych. Sentence-BERT: Sentence embeddings using Siamese BERT-
+  networks. In Kentaro Inui, Jing Jiang, Vincent Ng, and Xiaojun Wan (eds.), Proceedings of the
+  2019 Conference on Empirical Methods in Natural Language Processing and the 9th International
+  Joint Conference on Natural Language Processing (EMNLP-IJCNLP), pp. 3982–3992, Hong Kong,
+  China, November 2019. Association for Computational Linguistics. doi: 10.18653/v1/D19-1410.
+  URL https://aclanthology.org/D19-1410.
+
+Stephen E. Robertson, Steve Walker, Susan Jones, Micheline Hancock-Beaulieu, and Mike Gatford.
+  Okapi at trec-3. In Text Retrieval Conference, 1994. URL https://api.semanticscholar.org/
+  CorpusID:41563977.
+
+Ankita Nandkishor Sontakke, Manasi Patwardhan, Lovekesh Vig, Raveendra Kumar Medicherla,
+  Ravindra Naik, and Gautam Shroff. Code summarization: Do transformers really understand code?
+  In Deep Learning for Code Workshop, 2022.
+
+Ezekiel Soremekun, Lukas Kirschner, Marcel Böhme, and Andreas Zeller. Locating faults with
+  program slicing: an empirical analysis. Empirical Software Engineering, 26:1–45, 2021.
+
+Tarun Suresh, Revanth Gangi Reddy, Yifei Xu, Zach Nussbaum, Andriy Mulyar, Brandon Duderstadt,
+  and Heng Ji. Cornstack: High-quality contrastive data for better code ranking. arXiv preprint
+  arXiv:2412.01007, 2024.
+
+James Thorne, Andreas Vlachos, Christos Christodoulopoulos, and Arpit Mittal. FEVER: a large-
+  scale dataset for fact extraction and VERification. In NAACL-HLT, 2018.
+
+
+                                                13
+Published as a conference paper at ICLR 2026
+
+
+
+
+Weishi Wang, Yue Wang, Shafiq Joty, and Steven C.H. Hoi. Rap-gen: Retrieval-augmented
+ patch generation with codet5 for automatic program repair. In Proceedings of the 31st ACM
+ Joint European Software Engineering Conference and Symposium on the Foundations of Soft-
+ ware Engineering, ESEC/FSE 2023, pp. 146–158, New York, NY, USA, 2023a. Association
+ for Computing Machinery. ISBN 9798400703270. doi: 10.1145/3611643.3616256. URL
+ https://doi.org/10.1145/3611643.3616256.
+
+Xingyao Wang, Boxuan Li, Yufan Song, Frank F. Xu, Xiangru Tang, Mingchen Zhuge, Jiayi Pan,
+  Yueqi Song, Bowen Li, Jaskirat Singh, Hoang H. Tran, Fuqiang Li, Ren Ma, Mingzhang Zheng, Bill
+  Qian, Yanjun Shao, Niklas Muennighoff, Yizhe Zhang, Binyuan Hui, Junyang Lin, Robert Brennan,
+  Hao Peng, Heng Ji, and Graham Neubig. Openhands: An open platform for AI software developers
+  as generalist agents. In The Thirteenth International Conference on Learning Representations,
+  2025. URL https://openreview.net/forum?id=OJd3ayDDoF.
+
+Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc Le, Ed Chi, Sharan Narang, Aakanksha Chowdh-
+  ery, and Denny Zhou. Self-consistency improves chain of thought reasoning in language models,
+  2023b. URL https://arxiv.org/abs/2203.11171.
+
+Yue Wang, Hung Le, Akhilesh Deepak Gotmare, Nghi D. Q. Bui, Junnan Li, and Steven C. H. Hoi.
+  Codet5+: Open code large language models for code understanding and generation, 2023c. URL
+  https://arxiv.org/abs/2305.07922.
+
+Windsurf. Windsurf Editor: The AI-Native IDE. https://windsurf.com/editor, 2025. Accessed:
+ 2025-04-22.
+
+W Eric Wong, Ruizhi Gao, Yihao Li, Rui Abreu, and Franz Wotawa. A survey on software fault
+ localization. IEEE Transactions on Software Engineering, 42(8):707–740, 2016.
+
+Chengxing Xie, Bowen Li, Chang Gao, He Du, Wai Lam, Difan Zou, and Kai Chen. Swe-fixer:
+  Training open-source llms for effective and efficient github issue resolution. arXiv preprint
+  arXiv:2501.05040, 2025.
+
+John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan,
+  and Ofir Press. Swe-agent: Agent-computer interfaces enable automated software engineering.
+  Advances in Neural Information Processing Systems, 37:50528–50652, 2024a.
+
+John Yang, Carlos E Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan,
+  and Ofir Press. Swe-agent: Agent-computer interfaces enable automated software engineering.
+  arXiv preprint arXiv:2405.15793, 2024b.
+
+John Yang, Kilian Lieret, Carlos E. Jimenez, Alexander Wettig, Kabir Khandpur, Yanzhe Zhang,
+  Binyuan Hui, Ofir Press, Ludwig Schmidt, and Diyi Yang. Swe-smith: Scaling data for software
+  engineering agents, 2025. URL https://arxiv.org/abs/2504.21798.
+
+Qwen An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan
+ Li, Dayiheng Liu, Fei Huang, Guanting Dong, Haoran Wei, Huan Lin, Jian Yang, Jianhong
+ Tu, Jianwei Zhang, Jianxin Yang, Jiaxin Yang, Jingren Zhou, Junyang Lin, Kai Dang, Keming
+ Lu, Keqin Bao, Kexin Yang, Le Yu, Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui Men,
+ Runji Lin, Tianhao Li, Tingyu Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan, Yang Su, Yi-
+ Chao Zhang, Yunyang Wan, Yuqi Liu, Zeyu Cui, Zhenru Zhang, Zihan Qiu, Shanghaoran Quan,
+ and Zekun Wang. Qwen2.5 technical report. ArXiv, abs/2412.15115, 2024c. URL https:
+ //api.semanticscholar.org/CorpusID:274859421.
+
+Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William Cohen, Ruslan Salakhutdinov,
+  and Christopher D Manning. Hotpotqa: A dataset for diverse, explainable multi-hop question
+  answering. In Proceedings of the 2018 Conference on Empirical Methods in Natural Language
+  Processing. Association for Computational Linguistics, 2018.
+
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao.
+  React: Synergizing reasoning and acting in language models. In International Conference on
+  Learning Representations (ICLR), 2023.
+
+
+                                               14
+Published as a conference paper at ICLR 2026
+
+
+
+
+Puxuan Yu, Luke Merrick, Gaurav Nuti, and Daniel Campos. Arctic-embed 2.0: Multilingual retrieval
+  without compromise. arXiv preprint arXiv:2412.04506, 2024.
+Zhongming Yu, Hejia Zhang, Yujie Zhao, Hanxian Huang, Matrix Yao, Ke Ding, and Jishen
+  Zhao. Orcaloca: An llm agent framework for software issue localization. arXiv preprint
+  arXiv:2502.00350, 2025.
+Wang Yue, Wang Weishi, Shafiq Joty, and Steven C.H. Hoi. Codet5: Identifier-aware unified
+ pre-trained encoder-decoder models for code understanding and generation. In EMNLP, 2021.
+Dejiao Zhang, Wasi Uddin Ahmad, Ming Tan, Hantian Ding, Ramesh Nallapati, Dan Roth, Xiaofei
+  Ma, and Bing Xiang. CODE REPRESENTATION LEARNING AT SCALE. In The Twelfth
+  International Conference on Learning Representations, 2024. URL https://openreview.net/
+  forum?id=vfzRRjumpX.
+Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun
+  Xie, An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou. Qwen3 embed-
+  ding: Advancing text embedding and reranking through foundation models, 2025. URL
+  https://arxiv.org/abs/2506.05176.
+Albert Örwall. Moatless tools, 2024. URL https://github.com/aorwall/moatless-tools.
+
+
+
+
+                                               15
+

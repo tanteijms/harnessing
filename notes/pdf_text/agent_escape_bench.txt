@@ -1,0 +1,1177 @@
+                                                AgentEscapeBench: Evaluating Out-of-Domain
+                                                  Tool-Grounded Reasoning in LLM Agents
+
+
+                                             Zhengkang Guo1,2 * , Yiyang Li2 * , Lin Qiu2 † , Xiaohua Wang2 , Jingwen Xv2 ,                 Dongyu Ru2 ,
+                                                           Xiaoyu Li2 , Xiaoqing Zheng1 ‡ , Xuezhi Cao2 , Xunliang Cai2
+                                                                           1               2
+                                                                          Fudan University   Meituan Longcat Team
+arXiv:2605.07926v2 [cs.AI] 20 May 2026
+
+
+
+
+                                                               zkguo24@m.fudan.edu.cn, {liyiyang06, qiulin07}@meituan.com
+
+
+
+                                                                                         Abstract
+                                                     As LLM-based agents increasingly rely on external tools, it is important to evaluate
+                                                     their ability to sustain tool-grounded reasoning beyond familiar workflows and
+                                                     short-range interactions. We introduce AGENT E SCAPE B ENCH, an escape-room-
+                                                     style benchmark that tests whether agents can infer, execute, and revise novel
+                                                     tool-use procedures under explicit long-range dependency constraints. Each task
+                                                     defines a directed acyclic dependency graph over tools and items, requiring agents
+                                                     to invoke real external functions, track hidden state revealed incrementally, prop-
+                                                     agate intermediate results, and submit a deterministically verifiable final answer.
+                                                     AgentEscapeBench includes 270 instances across five difficulty tiers and supports
+                                                     fully automated evaluation. Experiments with sixteen LLM agents and human
+                                                     participants show that performance drops sharply as dependency depth increases:
+                                                     humans decline from 98.3% success at difficulty-5 to 80.0% at difficulty-25, while
+                                                     the best model drops from 90.0% to 60.0%. Trajectory analysis attributes model
+                                                     failures mainly to breakdowns in long-range state tracking, clue adherence, and
+                                                     intermediate-result propagation. These findings suggest that current agents can
+                                                     often handle local tool use but still struggle with deep contextual dependencies.
+                                                     We hope AgentEscapeBench can serve as a diagnostic testbed for measuring cur-
+                                                     rent agent capabilities and informing future training efforts toward more robust
+                                                     general-purpose reasoning, action, and adaptation.
+
+
+                                         1     Introduction
+                                         Tool-calling has expanded the role of large language models (LLMs) beyond conversational question
+                                         answering, enabling them to invoke APIs, execute code, manipulate files, and participate in real-
+                                         world workflows. This shift has led to a new class of LLM-based agents with substantial practical
+                                         potential [1]. As such agents are increasingly deployed in production settings, rigorous and diagnostic
+                                         evaluation of their capabilities becomes essential.
+                                         Existing agent benchmarks evaluate important aspects of this capability. Tool-calling benchmarks
+                                         such as BFCL [12] focus on individual API invocations, including tool selection, schema following,
+                                         and argument generation. More interactive benchmarks, including Tau2 -Bench [2], TripBench [15],
+                                         VitaBench [4], SWE-bench [6], and Gaia2 [3], extend evaluation to multi-step tasks in domains
+                                         such as travel planning, customer service, software engineering, mobile applications, and web
+                                         workflows. However, many of these tasks are grounded in familiar domains with recurring solution
+                                         templates: booking travel, applying customer-service policies, or editing code and running tests.
+                                             * Equal contribution.
+                                             † Project leader.
+                                             ‡ Corresponding author.
+
+
+
+
+                                         Preprint.
+                                           Enchanted Chest
+ The Escape                                                                                                                       The Underlying DAG
+                                               container_3                                    Translation Monolith
+ Room                                                                                        Base64 Encoder / Victory Node
+                                                        I need to use
+        Runestone Verifier                                Runestone
+                                                         Verifier first
+           Checksum_crc32                                                            ?                                                  checksum
+                                                                                                                                          crc32
+                                                                                                                                                           conatiner_3
+
+
+                             1                                                           5
+                                                    2
+                                                                                                                                     conatiner_1
+
+                                                                                             4                                                             Terminal_2
+                                                     3
+
+
+                                 Crystal Reliquary                        Arcane Altar                                        Base64                        Tool Node
+                                                                                                                              Enccder
+                                     container_1                            terminal_2
+                                                                                                                                                            Item Node
+
+                                                               ③ Open Crystal Reliquary       ④ Use Arcane Altar with        ⑤ Feed Transltion Monolith     Victory Node
+ ① Use Runestone Verifier    ② Open Enchanted Chest
+                                                                    with Hex=‘f1a2b….7f80’    Big_Int=‘92837…283’ and          with Big_Int=‘4865...16c’
+    with Hex=‘cafeb...eef’       with Big_Int=798896446                                                                                                     Data Edge
+                                                               ⟶ Arcane Altar                 Big_Int=‘10293…1293’     ⟶ get Hex=‘SGV…bA==’
+ ⟶ get Big_Int=798896446     ⟶ Crystal Reliquary                                              ⟶ get Big_Int=‘4865…16c’
+                                                                    appears (drop)                                     ⟶ submit Hex                         Drop Edge
+                                  appears (drop)
+                                                                                                                             ⟶ ESCAPE!!!
+
+
+
+Figure 1: Conceptual illustration of AgentEscapeBench. The agent is placed in a themed escape
+room populated with unfamiliar tools and hidden items. It must explore the environment, invoke tools
+with correct parameters derived from narrative clues, and propagate intermediate outputs through a
+multi-step dependency chain to unlock the final exit.
+
+
+Strong performance may therefore reflect learned domain conventions or short-range reactive tool use,
+rather than the ability to infer and execute a novel tool-use procedure in an unfamiliar environment.
+Puzzle-based and escape-room-style benchmarks offer a complementary way to reduce reliance
+on familiar domain priors. Benchmarks such as EscapeBench [13] and PuzzleWorld [7] probe
+exploratory reasoning in unfamiliar settings, but many operate in text-only action spaces or question-
+answering formats. As a result, they do not fully capture modern tool-grounded deployments, where
+agents must call external functions with valid parameters, interpret structured feedback, and propagate
+outputs through executable dependency chains.
+A further limitation is that long-horizon interaction does not necessarily require deep contextual
+dependency. In many benchmarks, tool calls can often be selected from the most recent observation,
+while information introduced much earlier is rarely an explicit prerequisite for later actions. This
+makes it difficult to diagnose whether failures stem from forgotten clues, incorrect state tracking,
+faulty propagation of intermediate results, or poor tool selection. A more diagnostic benchmark
+should therefore make long-context dependencies explicit, traceable, and automatically analysable.
+Table 4 summarises these distinctions.
+To address these gaps, we introduce AgentEscapeBench, an escape-room-style framework for eval-
+uating tool-grounded agent reasoning in unfamiliar environments; Figure 1 provides a conceptual
+overview. Each task is designed so that the agent cannot rely on domain-specific prior knowledge or
+a fixed workflow template. Instead, it must extract clues from the task description and incrementally
+revealed observations, decide which tools to call and how to parameterise them, propagate intermedi-
+ate outputs through dependency chains, and revise its plan as new information becomes available.
+This design targets the underlying reasoning and tool-use capabilities needed for general-purpose
+agents, rather than surface-level mastery of a particular workflow.
+We instantiate AgentEscapeBench with 270 tasks across five difficulty tiers, defined by DAGs with 5,
+10, 15, 20, and 25 nodes. Each task is generated from compositional tool and item templates, supports
+incremental information disclosure, executes real external functions, and has a deterministic ground-
+truth answer for automated evaluation. We evaluate sixteen representative LLMs and conduct a human
+study under the same interaction and feedback conditions. Our results show that AgentEscapeBench
+differentiates models across a wide capability spectrum: performance drops sharply as dependency
+
+
+
+                                                                                         2
+depth increases, and trajectory-level analyses reveal model-specific failure signatures in behaviour,
+tool use, and problem-solving efficiency. Our main contributions are as follows:
+
+    • Out-of-domain, tool-grounded agent evaluation. We formulate AgentEscapeBench as an
+      escape-room-style benchmark that removes familiar domain priors and fixed workflow templates,
+      thereby targeting transferable tool-grounded reasoning.
+    • Controllable DAG-based task generation. We introduce an automated pipeline that composes
+      tool and item templates into diverse DAG-structured tasks with incremental information disclosure,
+      executable tool calls, and deterministic ground-truth answers.
+    • Model and human evaluation across difficulty tiers. We construct 270 instances across five
+      controlled difficulty levels and evaluate sixteen LLMs alongside human participants, revealing
+      how performance degrades with increasing dependency depth.
+    • Trajectory- and step-level diagnostic analysis. We analyse behavioural patterns, tool-calling
+      errors, and problem-solving efficiency, exposing model-specific failure signatures that diagnose
+      current capability bottlenecks and provide actionable signals for improving general-purpose agent
+      capabilities.
+
+2     Dataset Construction
+AgentEscapeBench instances are produced by a six-stage automated pipeline (Figure 2). Each
+instance is a directed acyclic graph (DAG) of tool and item nodes, accompanied by natural-language
+narratives that serve as inferential clues. We provide a concise overview here; full algorithmic details
+appear in Appendix A.
+Stage 1: Template library. We curate a library of 32 tool templates, 2 terminal templates, 16
+item templates, and 4 container templates. Each tool template defines typed input ports, typed
+output ports, and a deterministic execution function. Tools span big-integer arithmetic, cryptographic
+primitives, encoding/decoding, file operations, and graph algorithms, among others (full list in
+Appendix A). Item and container templates carry information payloads and support an incremental-
+disclosure mechanism: when a node whose output ports include ITEM or HIDDEN_ITEM types is
+successfully resolved, the connected downstream nodes become newly visible to the agent, revealing
+items or tools that were not accessible at the outset.
+Stage 2: DAG skeleton generation. Given a target node count n (the difficulty level), we assemble a
+DAG skeleton using a reverse-generation algorithm (see Appendix A for full details). Starting from
+a randomly sampled goal node, the algorithm iteratively resolves pending input-port requirements
+by either reusing an existing node whose output type matches, or instantiating a fresh template.
+Structural constraints—acyclicity, single-use semantics for physical-object ports, and exclusivity
+for semantically sensitive ports—are enforced at every edge creation. Isomorphic duplicates are
+discarded.
+Stages 3–4: Source annotation and value instantiation. All leaf-level input ports (those with no
+incoming edge) are identified as sources requiring concrete seed values. An LLM generates these
+values, respecting type contracts and inter-port consistency constraints.
+Stage 5: Deterministic forward execution. The DAG is executed in topological order: each tool
+reads its inputs, applies its deterministic function, and propagates results along outgoing edges. The
+terminal output constitutes the unique ground-truth flag. Instances that fail the forward pass are
+discarded.
+Stage 6: Narrative generation and validation. An LLM generates background narratives for
+each node, partially disclosing the data-flow structure. Each instance is assigned one of eight
+thematic styles to promote diversity. A final automated quality check verifies that the instance is fully
+instantiated and solvable; only instances that pass are admitted to the benchmark.
+Human solvability validation. Beyond automated checks, we conduct a human study to provide
+the strongest guarantee of data quality. All instances are distributed across multiple participants, with
+each instance attempted by at least one participant under the same interface and feedback conditions
+as the LLM agents. Every instance in the benchmark is successfully solved by at least one human
+participant, confirming that all automatically generated puzzles are well-formed and solvable.
+
+
+
+
+                                                    3
+Figure 2: Six-stage data construction pipeline of AgentEscapeBench. Starting from a curated
+template library (Stage 1), a reverse-generation algorithm assembles a DAG skeleton (Stage 2),
+annotates source ports (Stage 3), instantiates concrete values via an LLM (Stage 4), executes the DAG
+forward to compute ground-truth outputs (Stage 5), and generates themed narratives with structural
+validation (Stage 6).
+
+
+3     Experiments
+3.1   Evaluation Protocol
+
+AgentEscapeBench contains 60 puzzle instances at each of difficulty levels 5, 10, 15, and 20, and
+30 instances at difficulty 25, yielding 270 instances in total. Each evaluation episode proceeds as a
+multi-turn dialogue between the agent and a sandbox environment. At the start of an episode, the
+agent receives an initial observation that describes the room setting, the available tools and items,
+and the background narratives associated with visible nodes. On every subsequent turn, the agent
+may either inspect an entity to retrieve its detailed description, or invoke a tool by specifying the tool
+name and parameter values. The environment returns execution results for correct invocations or
+structured error feedback (e.g., wrong parameter value, missing dependency) for incorrect ones. When
+a successful tool invocation triggers a drop event, newly revealed items and tools become visible
+in the next observation, realising the incremental-disclosure mechanism described in Section 2. A
+complete solved trajectory illustrating this interaction loop is provided in Appendix C. An episode is
+scored as a success if and only if the agent produces the correct output value for the terminal (victory)
+node and submits it to the environment. The ground-truth value is deterministically computed during
+data construction (Section 2, Stage 5), ensuring unambiguous, fully automated evaluation with no
+human judgement required. We evaluate sixteen models in total; step budgets, model list, and
+hyperparameters are detailed in Appendix B. To obtain a human performance baseline, we randomly
+assign instances across multiple participants such that each instance is attempted exactly once by one
+participant, and report the aggregated success rate as the human baseline in Table 1.
+
+3.2   Main Results
+
+Table 1 reports the performance of sixteen representative LLMs across five difficulty levels. For
+each model–difficulty pair, we report three metrics: success rate (SR, the fraction of instances fully
+solved), sub-problem resolution rate (Sub., the average fraction of DAG nodes correctly resolved
+per instance), and hidden-node discovery rate (Disc., the average fraction of initially hidden nodes
+that the agent successfully uncovers during an episode). Sub-problem resolution rate provides a
+more fine-grained view of partial progress than the binary success rate, while hidden-node discovery
+
+
+                                                    4
+Table 1: Main results on AgentEscapeBench. For each difficulty level (DAG node count), we report
+success rate (SR, %), sub-problem resolution rate (Sub., %), and hidden-node discovery rate (Disc.,
+%). Bold = best model in column; underline = second best. ∆SR : absolute SR drop from difficulty-5
+to the hardest evaluated level. The human baseline provides a reference for achievable performance
+under the same evaluation conditions.
+                                        Difficulty-5                Difficulty-10                Difficulty-15                Difficulty-20                Difficulty-25
+ Model                             SR       Sub.     Disc.      SR       Sub.     Disc.      SR      Sub.      Disc.      SR      Sub.     Disc.      SR       Sub.     Disc.     ∆SR
+ Human‡                            98.3      96      100.0      95.0      94       97.3     85.0       92      96.8      81.7      90       95.9      80.0      86       95.4      18.3
+ Claude-Opus-4.6                   90.0      93       99.1      83.3      86       93.9     80.0       86      96.3      71.0      86       96.5      60.0      82       94.9      30.0
+ Gemini-3.1-Pro-Preview            91.7      94      100.0      83.3      89       94.5     83.3       89      94.6      60.0      82       86.6      13.3      74       74.7      78.4
+ GPT-5.4                           96.7      92       99.1      83.3      83       90.9     70.0       78      88.6      53.3      67       75.2      43.3      71       68.8      53.4
+ Kimi-K2.5                         95.0      92      100.0      81.7      86       91.1     70.0       78      81.5      31.7      66       80.1       —        —         —        63.3
+ DeepSeek-Chat                     86.7      89       98.2      76.7      85       91.2     58.3       78      91.2      33.3      66       77.3       —        —         —        53.4
+ DeepSeek-Reasoner                 78.3      89       99.1      65.0      81       89.9     58.3       77      85.8      36.7      68       80.4       —        —         —        41.6
+ Gemini-3-Flash-Preview            88.3      93      100.0      66.7      84       90.5     50.0       75      83.6      18.3      62       76.0       —        —         —        70.0
+ Doubao-Seed-2.0-Pro               86.7      89       98.5      63.3      76       85.8     31.7       59      70.9      15.0      49       70.9       —        —         —        71.7
+ GPT-5                             56.7      67       78.9      48.3      66       67.6     40.0       61      69.3      20.0      25       27.7       —        —         —        36.7
+ MiniMax-M2                        70.0      88       98.2      51.7      75       85.8     28.3       59      75.7       5.0      43       56.2       —        —         —        65.0
+ Kimi-K2                           51.7      55       62.1      35.0      48       53.3     23.3       43      55.0      11.7      32       47.8       —        —         —        40.0
+ Qwen3-235B-A22B†                  88.3      89       99.1      58.3      75       87.0     16.7       50      63.9       —        —         —         —        —         —        71.6
+ Qwen3-Next-80B-A3B†               76.7      84       96.4      35.0      62       78.5     10.0       42      62.4       —        —         —         —        —         —        66.7
+ Qwen3-32B†                        60.0      75       89.1      16.7      48       57.5     10.0       32      48.3       —        —         —         —        —         —        50.0
+ Qwen3-14B†                        50.0      65       84.4      11.7      42       61.1      6.7       19      46.8       —        —         —         —        —         —        43.3
+ Qwen3-8B†                         28.3      43       73.0      0.0       22       53.2      0.0       16      46.8       —        —         —         —        —         —        28.3
+ ‡ Human participants attempt instances under the same interface and feedback conditions as LLM agents; instances are randomly distributed among participants (one attempt per instance).
+
+
+
+
+rate measures the agent’s ability to explore beyond the initially visible environment by triggering
+the incremental-disclosure mechanism. The first row reports human performance as a reference
+baseline; the upper model block contains eleven models evaluated on difficulty 5–20 (and three on
+difficulty-25); the lower block contains five open-source Qwen3 variants evaluated on difficulty 5–15
+only (marked † ). Not all models are evaluated at every difficulty level: for weaker models whose
+scores are already very low at easier levels, the first few tiers suffice to reveal their capability profile
+and performance trend; stronger models are extended to higher difficulties for a more thorough
+assessment; difficulty-25 is reserved for the three top-performing models (Claude-Opus-4.6, GPT-5.4,
+and Gemini-3.1-Pro-Preview) to probe their behaviour under extreme task depth. Within each model
+block, models are sorted by average success rate in descending order.
+
+3.3      Key observations.
+
+Performance degradation across difficulty tiers. All three metrics degrade monotonically with
+difficulty for every model, with the steepest drops occurring between difficulty-15 and difficulty-20,
+where most models lose more than half their difficulty-5 success rate. This degradation is not uniform:
+the ∆SR column reveals that some models experience a catastrophic collapse (e.g., Gemini-3.1-Pro-
+Preview drops 78.4 percentage points from difficulty-5 to difficulty-25; Doubao-Seed-2.0-Pro drops
+71.7 points), while Claude-Opus-4.6 exhibits the most graceful degradation (∆ = 30.0 points) and
+retains the highest absolute performance at all difficulty levels above 5. The divergence suggests that
+aggregate performance on easy tasks is an unreliable proxy for deep reasoning ability: a model can
+achieve high scores at difficulty-5 by exploiting shallow heuristics, but such strategies fail to scale
+to longer dependency chains where genuine multi-step planning is required. Difficulty-25 further
+separates even the top-performing models: Claude-Opus-4.6 (60.0%) leads, followed by GPT-5.4
+(43.3%) and Gemini-3.1-Pro-Preview (13.3%), revealing qualitatively different scaling behaviours
+under extreme task depth.
+
+Sub-problem resolution reveals the chaining bottleneck. Sub-problem resolution and discovery
+rates reveal meaningful partial progress even when end-to-end success rates approach zero. At
+difficulty-20, MiniMax-M2 solves only 5.0% of instances end-to-end but still resolves 43% of sub-
+problems and discovers 56.2% of hidden nodes; similarly, Gemini-3.1-Pro-Preview maintains 82%
+sub-problem resolution and 86.6% hidden-node discovery even as its success rate drops to 60.0%.
+This pattern indicates that the primary bottleneck lies not in individual tool calls but in chaining
+intermediate results across long dependency paths—a capability that degrades superlinearly with
+graph depth.
+
+
+
+
+                                                                                           5
+Reasoning models do not dominate. Models with explicit chain-of-thought or reasoning capabili-
+ties do not uniformly outperform their non-reasoning counterparts. DeepSeek-Reasoner (avg. SR
+59.6%) underperforms DeepSeek-Chat (avg. 63.8%) across all difficulty levels, despite the former
+being specifically designed for extended deliberation. This suggests that the reasoning bottleneck in
+AgentEscapeBench is not the depth of inference within a single reasoning trace, but rather the ability
+to ground reasoning in real tool interactions and to update beliefs as new environmental information
+arrives. Extended internal reasoning may, in fact, introduce overconfidence or distraction when the
+environment is unfamiliar and feedback must come from external tool calls rather than from prior
+knowledge.
+
+Human–model gap reveals reasoning generalisation deficits. The aggregated human success rate
+degrades gracefully with difficulty (98.3% at difficulty-5 → 80.0% at difficulty-25, a drop of 18.3
+points), whereas even the best model (Claude-Opus-4.6) drops from 90.0% to 60.0% (30.0 points),
+and most other models collapse far more steeply. At difficulty-15, humans achieve 85.0% while the
+best model reaches 83.3%; by difficulty-20, the gap widens (81.7% human vs. 71.0% best model).
+This divergence cannot be attributed to unfamiliarity with specific tools or domains, because humans
+face the same unfamiliar environment. Humans adapt readily to unfamiliar problem settings and
+apply given rules reliably even as task complexity grows, exhibiting strong capability generalisation;
+LLMs, by contrast, degrade sharply once they depart from familiar task templates, and this transfer
+deficit is amplified at higher difficulties. These findings indicate that current LLMs have not yet
+achieved the robust, transferable tool-grounded reasoning ability that would close the gap with human
+intelligence in genuinely novel settings.
+
+4     Fine-Grained Trajectory Analysis
+To move beyond aggregate success rates and diagnose how models succeed or fail, we perform a
+systematic offline analysis of every evaluation trajectory. For each of the 240 instances per model (60
+per difficulty level 5–20), we parse the full interaction log and extract behavioural signals along three
+complementary dimensions: behavioural pattern analysis (§4.1), tool-calling error analysis (§4.2),
+and efficiency analysis (§4.3). The analysis covers eleven non-Qwen models across difficulty levels
+5–20.
+
+4.1   Behavioural Pattern Analysis
+
+We compute three metrics that probe distinct capability dimensions: feedback-driven convergence,
+reasoning and state management, and environmental clue utilisation. Figure 3 shows the trend of
+each metric across difficulty levels.
+
+Feedback-driven convergence: source-node convergence speed. The source-node convergence
+speed measures how many tool-call attempts are required before a source node (a leaf node with
+no data-flow predecessors) is correctly resolved. We focus on source nodes for two reasons. First,
+their parameter values are entirely derivable from information visible in the initial environment,
+removing any confound from upstream computation errors. Second, the evaluation environment
+provides explicit per-parameter feedback on each failed attempt—indicating which parameters are
+correct and which are not—giving the agent a concrete signal to narrow the search space. This metric
+therefore directly measures how effectively a model exploits structured feedback to converge on the
+correct parameter combination: a capable model should use each round of feedback to eliminate
+incorrect candidates and rapidly zero in on the golden values, while a less capable model will fail to
+leverage the same information and require many more attempts.
+At difficulty-5, efficient models resolve source nodes in fewer than two attempts, whereas GPT-5
+requires nearly five—a 3× gap despite receiving identical feedback. At difficulty-20, attempt counts
+rise across all models (range: 2.42–6.52). The increasing attempt counts at higher difficulties reflect
+the growing number of source nodes and the correspondingly larger candidate parameter space. The
+large spread across models—even when all receive identical per-parameter feedback—reveals that
+feedback-driven convergence is a genuine differentiating capability rather than a uniform bottleneck.
+
+Reasoning and state management: premature invocation rate. The premature invocation rate
+measures the fraction of non-source node invocations that occur before all data-flow predecessors
+
+
+                                                   6
+                                       (a)             lower is better                                                       (b)            lower is better                                                  (c)             higher is better
+                                                                                                                                                                               90
+                    6                                                                          40                                                                              80
+                                                                                                                                                                               70
+Convergence Speed
+
+
+
+
+                                                                         Invocation Rate (%)
+                    5
+
+
+
+
+                                                                                                                                                              Clue Adherence
+   Source-Node                                                                                 30
+
+
+
+
+                                                                             Premature
+                                                                                                                                                                               60
+
+
+
+
+                                                                                                                                                                 Rate (%)
+                    4
+                                                                                               20                                                                              50
+                    3                                                                                                                                                          40
+                                                                                               10                                                                              30
+                    2
+                                                                                                                                                                               20
+                        5      10              15                  20                               5               10                15                20                          5                 10             15                   20
+                              Difficulty (DAG nodes)                                                               Difficulty (DAG nodes)                                                           Difficulty (DAG nodes)
+                                               Gemini-3.1-Pro-Preview                          DeepSeek-Chat             Gemini-3-Flash-Preview         GPT-5                           Kimi-K2
+                                               GPT-5.4                                         DeepSeek-Reasoner         Doubao-Seed-2.0-Pro            MiniMax-M2                      Claude-Opus-4.6
+                                               Kimi-K2.5
+
+
+Figure 3: Behavioural metric trends across difficulty levels. (a) Source-node convergence speed
+(lower is better): the average number of attempts to correctly resolve a source node. (b) Premature
+invocation rate (lower is better): the fraction of non-source invocations made before all predecessors
+are resolved. (c) Clue adherence rate (higher is better): the fraction of downstream invocations whose
+arguments trace back to actual upstream outputs. All models degrade with difficulty, but at markedly
+different rates.
+
+
+have been resolved—a direct indicator of out-of-order execution and faulty state tracking. A high rate
+means the agent attempts to use downstream tools before obtaining the required upstream outputs,
+a pattern that inevitably leads to incorrect parameter values and wasted steps. This metric probes a
+combination of reasoning ability (inferring the correct execution order from environmental clues)
+and working memory (maintaining an accurate record of which nodes have been solved and which
+remain pending as the episode progresses).
+At difficulty-5, most models maintain rates below 9%, demonstrating competent topological ordering
+on shallow graphs. As difficulty grows, rates increase monotonically for every model, but with
+markedly different slopes. At difficulty-20, weaker models (Doubao-Seed-2.0-Pro: 45.1%; MiniMax-
+M2: 35.9%) invoke downstream nodes prematurely in over a third of their calls, while stronger
+models (Claude-Opus-4.6: 17.1%; Gemini-3.1-Pro-Preview: 22.1%) perform comparatively better,
+though still far from near-zero. The universal degradation confirms that state management across
+long dependency chains is a fundamental bottleneck, one that scales superlinearly with graph depth.
+
+Environmental clue utilisation: clue adherence rate. The clue adherence rate quantifies whether,
+when a model invokes a node with data-flow predecessors, the argument values it supplies can be
+traced back to actual outputs of those predecessors. Low adherence indicates that the model either
+substitutes self-generated or guessed values, or mistakenly uses outputs from non-dependent nodes,
+rather than correctly propagating the outputs of its actual upstream predecessors.
+At difficulty-5, most models achieve 77–90% adherence, but by difficulty-20 a sharp separation
+emerges: Gemini-3.1-Pro-Preview (52.6%) and Claude-Opus-4.6 (48.0%) retain substantially higher
+adherence, while weaker models drop below 20%, essentially reverting to parametric guessing. This
+persistent advantage is the single strongest correlate of leading positions in the main evaluation,
+suggesting that the ability to faithfully propagate intermediate results through a multi-step tool chain
+is the core differentiating capability exposed by AgentEscapeBench.
+
+4.2                     Tool-Calling Error Analysis
+
+We classify every failed tool invocation into a set of error categories by matching the structured
+feedback returned by the evaluation server (full taxonomy with definitions in Appendix B.1). Table 2
+shows the distribution across all four difficulty levels.
+Three error types reveal distinctive model-specific deficiencies:
+         • Missing required parameter. MiniMax-M2 (13.4 per instance at difficulty-20) and GPT-5 (8.7
+           at difficulty-10) exhibit dramatically high rates, suggesting systematic failure to enumerate the
+           complete parameter set as tool schemas grow complex.
+
+
+
+                                                                                                                         7
+Table 2: Error type distribution across difficulty levels (average counts per instance). MiniMax-M2
+and GPT-5 dominate the missing required parameter category at higher difficulties; GPT-5 uniquely
+exhibits wrong format errors. Error profiles are model-specific, pointing to distinct failure signatures.
+                           Miss. Required Param.                          Wrong Node Type                                                Wrong Call Format
+ Model                    D-5      D-10     D-15        D-20       D-5     D-10                  D-15           D-20             D-5          D-10   D-15   D-20
+ Claude-Opus-4.6          0.0      0.0          0.1      0.3       0.2      0.3                      0.3        0.3                0.0        0.0    0.0    0.0
+ Gemini-3.1-Pro-Preview   0.1      0.1          0.1      0.5       0.0      0.0                      0.0        0.1                0.0        0.0    0.0    0.0
+ GPT-5.4                  0.2      0.7          0.7      1.1       0.0      0.1                      0.0        0.1                0.0        0.0    0.0    0.0
+ Kimi-K2.5                0.1      1.2          0.2      6.2       0.1      0.2                      0.2        0.5                0.0        0.0    0.0    0.0
+ DeepSeek-Chat            0.1      0.5          0.8      2.9       0.3      0.4                      0.4        0.9                0.0        0.0    0.0    0.0
+ DeepSeek-Reasoner        0.2      0.5          0.5      1.8       0.5      0.5                      0.7        0.9                0.0        0.0    0.0    0.0
+ Gemini-3-Flash-Preview   0.0      0.1          0.2      0.5       0.0      0.0                      0.1        0.1                0.0        0.0    0.0    0.0
+ Doubao-Seed-2.0-Pro      0.1      0.5          0.2      1.3       0.1      0.3                      0.3        0.4                0.0        0.0    0.0    0.0
+ GPT-5                    3.1      8.7          7.6      10.9      0.4      0.6                      0.6        0.7                0.5        1.0    1.5    2.0
+ MiniMax-M2               0.2      2.6          7.5      13.4      0.3      0.2                      0.3        0.2                0.0        0.0    0.0    0.0
+ Kimi-K2                  0.1      0.8          0.8      1.9       0.1      0.1                      0.2        0.1                0.0        0.0    0.0    0.0
+
+
+
+ • Wrong format. GPT-5 uniquely suffers from this error across difficulty 5–15 while all other
+   models produce near-zero counts, indicating a systematic format adherence failure for unfamiliar
+   APIs.
+ • Wrong node type. DeepSeek-Reasoner and DeepSeek-Chat show the highest rates at difficulty-
+   20, reflecting a failure to correctly identify which nodes are executable tools.
+The distinct error profiles confirm that different models exhibit qualitatively different failure signa-
+tures, suggesting that targeted improvements could yield disproportionate gains.
+4.3   Efficiency Analysis
+Beyond correctness, we examine the average number of tool calls consumed per instance as a measure
+of problem-solving efficiency. Fewer tool calls indicate that the model navigates the dependency
+graph with less redundancy—fewer incorrect tool invocations and tighter execution plans. Table 3
+reports the mean tool-call count for each model–difficulty pair.
+
+Table 3: Average tool calls per instance across diffi-                                                                        Difficulty-10
+culty levels. Lower is better. Bold = fewest in column;
+underline = second fewest. ⋆ Min. Required: the aver-                                           90
+age minimum number of tool calls needed to solve an
+                                                                                                80
+instance (theoretical lower bound).
+                                                                             Success Rate (%)
+
+
+
+
+                                                                                                70
+ Model                    Diff-5     Diff-10          Diff-15   Diff-20                                     Human
+                                                                                                            Gemini-3.1-Pro-Preview
+ Min. Required⋆           9.03       18.20            27.73     36.63                           60          GPT-5.4
+                                                                                                            Kimi-K2.5
+                                                                                                            DeepSeek-Chat
+                                                                                                            DeepSeek-Reasoner
+ Claude-Opus-4.6          13.1           36.0          58.7     101.2                           50          Gemini-3-Flash-Preview
+ Gemini-3.1-Pro-Preview   14.5           35.1          66.1     150.6                                       Doubao-Seed-2.0-Pro
+                                                                                                            GPT-5
+ GPT-5.4                  13.2           52.2         120.0     213.6                           40          MiniMax-M2
+                                                                                                            Kimi-K2
+ Kimi-K2.5                13.7           42.0          82.6     137.6                                       Claude-Opus-4.6
+ DeepSeek-Chat            15.6           39.4          78.6     130.9
+ DeepSeek-Reasoner        16.6           47.2          84.9     126.9                                      30       35        40         45     50    55    60
+ Gemini-3-Flash-Preview   14.6           46.7          87.6     152.2
+                                                                                                                               Avg. Tool Calls
+ Doubao-Seed-2.0-Pro      15.4           51.4         107.7     146.9
+ GPT-5                    24.8           61.5         108.4     120.4        Figure 4: Tool calls vs. success rate at
+ MiniMax-M2               20.3           58.4         116.1     151.2        difficulty-10. Upper-left is better (fewer
+ Kimi-K2                  14.2           50.5         104.2     140.9
+                                                                             calls, higher SR).
+From Table 3, efficiency differences amplify with difficulty. At difficulty-5, all models complete
+within 13–25 tool calls (a modest 1.9× spread); by difficulty-20, the range expands to 101–214 calls.
+Claude-Opus-4.6 and Gemini-3.1-Pro-Preview consistently consume the fewest calls across all levels,
+staying closest to the theoretical minimum, while GPT-5 and MiniMax-M2 require substantially more.
+Notably, GPT-5’s low tool-call count at difficulty-20 (120.4, the fewest) does not reflect efficient
+problem-solving—its low success rate (20.0%) suggests it terminates episodes prematurely rather
+than persisting through the full dependency chain.
+Figure 4 visualises the relationship between efficiency and success rate at difficulty-10, with the
+human baseline included for reference. The human data point (upper-left region) demonstrates
+
+
+                                                                  8
+Table 4: Comparison of representative agent benchmarks and puzzle-based benchmarks. The table
+indicates whether each trait is fully addressed (✓), partially addressed (△), or not addressed (✗).
+                           Generalization    Tool-use & Dependency Reasoning             Evaluation & Diagnostics       Scalability
+Benchmark
+                           OOD No Fixed Real Tool Deep Contextual Minimal Prior Deterministic Step-level Human Eval. Controlled
+                          Setting Workflow Execution Dependency    Knowledge Auto Evaluation Diagnostics & Comparison Difficulty
+BFCL [12]                  ✗        △        ✓           ✗              ✗            ✓              ✗               ✗       △
+τ 2 -Bench [2]             ✗        △        ✓           ✗              △            ✓              △               ✗       ✗
+TripBench [15]             ✗        △        ✓           △              △            ✓              △               ✗       ✓
+VitaBench [4]              ✗        △        ✓           △              △            ✗              △               ✗       △
+SWE-bench [6]              ✗        △        ✓           ✗              ✗            ✓              ✗               ✗       ✗
+EscapeBench [13]           ✓        ✓        ✗           △              △            △              ✗               ✗       △
+PuzzleWorld [7]            ✓        ✓        ✗           △              △            △              ✗               ✗       △
+MCP-Bench [17]             △        △        ✓           ✗              ✗            ✗              ✓               ✗       ✗
+AgentEscapeBench (ours)     ✓       ✓        ✓            ✓             ✓            ✓              ✓               ✓       ✓
+
+
+
+that humans solve the task with both high accuracy and few tool calls, representing the ideal of
+directed problem-solving. Among models, a clear positive correlation emerges: models in the upper-
+left quadrant (fewer calls, higher SR) such as Claude-Opus-4.6 and Gemini-3.1-Pro-Preview reach
+solutions via more direct execution paths, whereas models in the lower-right (more calls, lower SR)
+such as GPT-5 and MiniMax-M2 expend many calls unproductively. This correlation confirms that
+AgentEscapeBench rewards directed problem-solving rather than exhaustive search.
+
+5    Related Work
+Table 4 summarizes how AgentEscapeBench compares with representative agent and puzzle-based
+benchmarks. Existing agent benchmarks often support real tool execution and automatic evaluation,
+but typically operate in familiar domains with relatively fixed workflows; puzzle-based benchmarks
+better stress out-of-domain exploration, but often lack executable tools and fine-grained diagnostics.
+AgentEscapeBench bridges these directions by combining unfamiliar escape-room-style tasks with
+real tool execution, controlled dependency depth, deterministic evaluation, and step-level trajectory
+diagnostics.
+Agent Benchmarks with Domain-Specific Tasks. A large body of agent benchmarks focuses on
+tasks drawn from well-defined, real-world domains where models carry substantial prior knowledge.
+Representative examples include software engineering [6], travel planning [15], retail and telecom
+services [2], smartphone applications [3], tool-call accuracy [12], code and web navigation [9],
+real-world applications [4], and long-horizon task completion [10]. While these benchmarks measure
+important capabilities, their domain-specific nature means that a model can succeed largely through
+prior knowledge of the task workflow. AgentEscapeBench intentionally provides no domain prior: the
+agent must discover solution paths through evidence-based inference in an unfamiliar environment,
+targeting out-of-domain generalisation rather than in-domain task mastery.
+Escape-Room and Puzzle-Based Benchmarks. Several recent works share our insight that open-
+ended, unstructured tasks better probe exploratory reasoning. EscapeBench [13] adopted text-based
+room-escape scenarios; VisEscape [8] leveraged a visual room-escape framing; PuzzleWorld [7] used
+multi-step puzzle-hunts; BigEscape [16] drew from television escape shows. However, all of these
+benchmarks either restrict the agent to predefined text actions or rely on pure question answering,
+without invoking real external APIs. AgentEscapeBench addresses this gap by coupling open-ended
+exploration with genuine function calling, making the evaluated capabilities directly transferable to
+real-world agentic deployments.
+Reasoning Benchmarks. Mathematical reasoning benchmarks such as MATH [5] and AIME [11]
+evaluate pure reasoning ability without tool interaction, while Zhang et al. [18] specifically studied
+tool-augmented math reasoning, demonstrating that tool use extends model competency into domains
+requiring deep abstract computation. More broadly, Qiao et al. [14] showed that real tool use pushes
+past the capability boundaries of pure text-based inference. AgentEscapeBench complements these
+efforts by evaluating reasoning that is inherently grounded in tool interactions: rather than using tools
+to assist known problem types, agents must reason about unfamiliar tools and adaptively chain their
+outputs—a capability that existing reasoning benchmarks do not measure.
+
+
+
+
+                                                                9
+6    Conclusion
+We presented AgentEscapeBench, a benchmark that evaluates general tool-grounded reasoning in
+deliberately unfamiliar problem settings. Tasks are constructed as directed acyclic graphs with no
+fixed solution pattern, requiring genuine function calls and adaptive planning under incremental
+information disclosure. Our evaluation of sixteen LLMs reveals that the benchmark effectively
+differentiates models across a wide capability spectrum, with performance gaps amplifying sharply at
+higher difficulties, and that fine-grained trajectory analysis exposes model-specific failure signatures
+that provide actionable directions for improving general-purpose agent capabilities.
+
+Acknowledgments and Disclosure of Funding
+
+References
+ [1] Anthropic. Claude Code: Agentic coding in the real world. https://www.anthropic.com/, 2025.
+     Accessed: 2025.
+
+ [2] Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan. τ 2 -bench: Evaluating
+     conversational agents in a dual-control environment. arXiv preprint arXiv:2506.07982, 2025.
+
+ [3] FIXME. Fixme: Find correct gaia-2 agent benchmark paper. FIXME, 2025.
+ [4] Wei He, Yueqing Sun, Hongyan Hao, Xueyuan Hao, Zhikang Xia, Qi Gu, Chengcheng Han, Dengchang
+     Zhao, Hui Su, Kefeng Zhang, et al. Vitabench: Benchmarking llm agents with versatile interactive tasks in
+     real-world applications. arXiv preprint arXiv:2509.26490, 2025.
+ [5] Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul Arora, Steven Basart, Eric Tang, Dawn Song,
+     and Jacob Steinhardt. Measuring mathematical problem solving with the math dataset. arXiv preprint
+     arXiv:2103.03874, 2021.
+ [6] Carlos E Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik
+     Narasimhan. Swe-bench: Can language models resolve real-world github issues? arXiv preprint
+     arXiv:2310.06770, 2023.
+ [7] Hengzhi Li, Brendon Jiang, Alexander Naehu, Regan Song, Justin Zhang, Megan Tjandrasuwita, Chanakya
+     Ekbote, Steven-Shine Chen, Adithya Balachandran, Wei Dai, et al. Puzzleworld: A benchmark for
+     multimodal, open-ended reasoning in puzzlehunts. arXiv preprint arXiv:2506.06211, 2025.
+ [8] Seungwon Lim, Sungwoong Kim, Jihwan Yu, Sungjae Lee, Jiwan Chung, and Youngjae Yu. Visescape: A
+     benchmark for evaluating exploration-driven decision-making in virtual escape rooms. In Proceedings of
+     the 2025 Conference on Empirical Methods in Natural Language Processing, pages 16031–16058, 2025.
+ [9] Xiao Liu, Hao Yu, Hanchen Zhang, Yifan Xu, Xuanyu Lei, Hanyu Lai, Yu Gu, Hangliang Ding, Kaiwen
+     Men, Kejuan Yang, et al. Agentbench: Evaluating llms as agents. arXiv preprint arXiv:2308.03688, 2023.
+
+[10] Haotian Luo, Huaisong Zhang, Xuelin Zhang, Haoyu Wang, Zeyu Qin, Wenjie Lu, Guozheng Ma, Haiying
+     He, Yingsha Xie, Qiyang Zhou, et al. Ultrahorizon: Benchmarking agent capabilities in ultra long-horizon
+     scenarios. arXiv preprint arXiv:2509.21766, 2025.
+
+[11] MAA. Aime 2025, 2025. URL https://artofproblemsolving.com/wiki/index.php/AIME_
+     Problems_and_Solutions.
+[12] Shishir G Patil, Huanzhi Mao, Fanjia Yan, Charlie Cheng-Jie Ji, Vishnu Suresh, Ion Stoica, and Joseph E
+     Gonzalez. The berkeley function calling leaderboard (bfcl): From tool use to agentic evaluation of large
+     language models. In Forty-second International Conference on Machine Learning, 2025.
+[13] Cheng Qian, Peixuan Han, Qinyu Luo, Bingxiang He, Xiusi Chen, Yuji Zhang, Hongyi Du, Jiarui Yao,
+     Xiaocheng Yang, Denghui Zhang, et al. Escapebench: Pushing language models to think outside the box.
+     arXiv e-prints, pages arXiv–2412, 2024.
+[14] Shuofei Qiao, Honghao Gui, Chengfei Lv, Qianghuai Jia, Huajun Chen, and Ningyu Zhang. Making
+     language models better tool learners with execution feedback. In Proceedings of the 2024 Conference of the
+     North American Chapter of the Association for Computational Linguistics: Human Language Technologies
+     (Volume 1: Long Papers), pages 3550–3568, 2024.
+
+
+
+
+                                                      10
+[15] Yuanzhe Shen, Zisu Huang, Zhengyuan Wang, Muzhao Tian, Zhengkang Guo, Chenyang Zhang, Shuaiyu
+     Zhou, Zengjie Hu, Dailin Li, Jingwen Xu, et al. Trip-bench: A benchmark for long-horizon interactive
+     agents in real-world scenarios. arXiv preprint arXiv:2602.01675, 2026.
+
+[16] Zinan Tang and Qiyao Sun. Big escape benchmark: Evaluating human-like reasoning in language models
+     via real-world escape room challenges. In Proceedings of the Fourth Workshop on Generation, Evaluation
+     and Metrics (GEM2 ), pages 488–503, 2025.
+
+[17] Zhenting Wang, Qi Chang, Hemani Patel, Shashank Biju, Cheng-En Wu, Quan Liu, Aolin Ding, Alireza
+     Rezazadeh, Ankit Shah, Yujia Bao, et al. Mcp-bench: Benchmarking tool-using llm agents with complex
+     real-world tasks via mcp servers. arXiv preprint arXiv:2508.20453, 2025.
+
+[18] Beichen Zhang, Kun Zhou, Xilin Wei, Xin Zhao, Jing Sha, Shijin Wang, and Ji-Rong Wen. Evaluating
+     and improving tool-augmented computation-intensive math reasoning. Advances in Neural Information
+     Processing Systems, 36:23570–23589, 2023.
+
+
+A     Dataset Construction Details
+This appendix provides full algorithmic details for the six-stage data construction pipeline summarised
+in Section 2.
+
+A.1   Stage 1: Tool and Item Template Library
+
+The template library constitutes the atomic vocabulary from which every puzzle instance is assembled.
+It comprises four categories:
+
+ • Tool templates (32). Each template defines typed input ports, typed output ports, and a determin-
+   istic execution function. The library covers: big-integer arithmetic (multiplication, modular expo-
+   nentiation, GCD, modular inverse), cryptographic primitives (SHA-256, MD5, HMAC-SHA256,
+   AES-CBC decryption, RSA decryption), encoding/decoding (Base64, Hex, Zlib, ROT-N cipher,
+   XOR), file and archive operations (ZIP extraction, CSV query, JSON path query, regex search),
+   graph algorithms (shortest path), code execution (Python executor), numeric conversion (base
+   converter, CRC32, Luhn check, IBAN validation), and text processing (Unicode normalisation,
+   Bidi sanitisation, timezone conversion).
+ • Terminal templates (2). Special tool nodes that serve as the execution endpoint.
+ • Item templates (16). Information-carrying entities that may hold textual payloads, numerical
+   values, or file references.
+ • Container templates (4). Entities with drop mechanisms: interacting with a container reveals
+   hidden items or tools that were initially invisible.
+
+Port types are drawn from a closed semantic vocabulary: Big_Int, Text_Generic,
+Hex_String, Hex_String_Key_AES, Hex_String_IV_AES, File_Id, Code_Python, Item, and
+Hidden_Item.
+In addition, 68 droppable tool variants are automatically derived from the base tool templates by
+adding ITEM/HIDDEN_ITEM trigger ports. These variants are mixed into the generation pool with
+a configurable ratio (default 30%), enabling the benchmark to include tools that are only revealed
+through the incremental-disclosure mechanism.
+
+A.2   Stage 2: DAG Skeleton Generation (Reverse-Generation Algorithm)
+
+Given a target node count n (the difficulty level), the algorithm proceeds as follows:
+
+1. Sample final-goal node. A template with at least one input port is selected uniformly at random.
+   A node is instantiated from this template and designated as the win node; the puzzle’s success
+   condition is defined as producing the correct output of this node.
+2. Initialise pending queue. All input ports of the final-goal node are enqueued as pending
+   requirements, each represented as a tuple (v, p, τ, r): target node v, target port p, required type τ ,
+   and retry count r = 0.
+
+
+                                                    11
+Algorithm 1 DAG Skeleton Generation via Reverse Growth
+Require: Target node count n, template library T
+Ensure: DAG skeleton G = (V, E)
+ 1: Select a random template t ∈ T that has ≥ 1 input port
+ 2: Create goal node vgoal from t; set V ← {vgoal }, E ← ∅
+ 3: Initialize pending queue Q with all input ports of vgoal
+ 4: while |V | < n and Q ̸= ∅ do
+ 5:     Pop a random pending requirement (v, p, τ, r) from Q
+ 6:     if r > 5 then
+ 7:          continue                                                 ▷ skip unresolvable requirement
+ 8:     end if
+ 9:     Compute reuse probability pr ← 0.3 + 0.3 · |V |/n
+10:     Find candidates C ← {u ∈ V | u outputs type τ , u ̸= v, no path v ⇝ u}
+11:     if C ̸= ∅ and rand() < pr then
+12:          Pick u ∈ C at random; select available output port q of type τ
+13:          Add edge (u, q) → (v, p) to E
+14:     else
+15:          Gather candidate templates from T with an output of type τ
+16:          if no candidates exist then
+17:              Re-enqueue (v, p, τ, r+1) into Q; continue
+18:          end if
+19:          Sample template t′ ; create new node u from t′
+20:          V ← V ∪ {u}; add edge (u, q) → (v, p) to E
+21:          Enqueue all input ports of u into Q with r = 0
+22:     end if
+23: end while
+24: if G is isomorphic to a previously accepted skeleton then
+25:     Discard G and restart from line 1
+26: end if
+27: return G
+
+
+
+3. Iterative resolution. While |nodes| < n and the queue is non-empty:
+    (a) Pop a random pending requirement (v, p, τ, r); skip if r > 5.
+    (b) With probability 0.3 + 0.3 · (|nodes|/n), attempt to reuse an existing node whose output
+        type matches τ , subject to acyclicity and port-availability checks.
+    (c) Otherwise, instantiate a fresh template node whose output matches τ , add it to the graph,
+        create the connecting edge, and enqueue all input ports of the new node.
+4. Structural constraints enforced at every edge creation:
+      • Acyclicity: BFS reachability check vetoes any edge that would close a cycle.
+      • Physical-object single-use: ports of type ITEM/HIDDEN_ITEM may appear on at most one
+        edge.
+      • Special-port exclusivity: semantically sensitive input ports (regex patterns, JSON paths, OTP
+        secrets, Base64 data) consume their source output exclusively—once connected, the source
+        port is barred from further reuse.
+      • Same-target deduplication: a target node’s distinct input ports may not draw from the same
+        source port.
+
+Isomorphism checking. Each newly generated skeleton is checked against all previously accepted
+ones. Two DAGs are declared isomorphic if they share the same multiset of template identifiers, the
+same multiset of edge patterns (source template, source port, target template, target port), and the
+same total node count. Isomorphic duplicates are discarded.
+
+A.3   Stage 3: Source Annotation
+
+The annotation pass identifies every port that requires a concrete seed value before the forward
+execution pass. Two categories are flagged:
+
+
+                                                 12
+1. Unconnected input ports: any input port with no incoming edge is a leaf-level source.
+2. Drop-node outputs: if a node’s triggering input is of type ITEM/HIDDEN_ITEM (indicating
+   activation by a physical object from a container), its output ports that feed downstream nodes are
+   also flagged, because these values must be materialised before forward execution can propagate
+   through them.
+The output is a structured source_init map attached to the DAG metadata.
+
+A.4   Stage 4: Value Instantiation via LLM
+
+For each port in the source_init map, an LLM (accessed via an OpenAI-compatible API) generates
+a concrete seed value. Each request provides the port’s semantic type, its natural-language description,
+and any inter-port consistency constraints—for example:
+ • A modulus must exceed its base in a modular-exponentiation chain.
+ • A file path must be syntactically valid for the target operation.
+ • An AES key must be exactly 16/24/32 bytes in hex encoding.
+This step introduces lexical and semantic diversity while ensuring every value satisfies its downstream
+type contract.
+
+A.5   Stage 5: Deterministic Forward Execution
+
+Once all source ports carry concrete values, the DAG is executed in topological order by a determin-
+istic simulator. Each tool node reads the values on its input ports, applies its pre-defined computation
+function, and writes results to its output ports. Values are immediately propagated along outgoing
+edges. Execution continues until every port holds a concrete value, yielding a fully instantiated DAG
+whose terminal output is the unique ground-truth flag.
+A post-execution completeness check verifies that all non-physical-object ports have been assigned a
+value. Instances that fail this check are moved to a quarantine directory for post-hoc analysis.
+
+A.6   Stage 6: Narrative Generation and Quality Filtering
+
+Narrative generation. Each node receives a background narrative generated by an LLM, condi-
+tioned on its DAG connectivity. The prompt supplies the node’s type, its upstream and downstream
+relationships, and the thematic style. Narratives partially disclose the data-flow structure—hinting at
+which upstream output feeds a given downstream input—without revealing the complete solution
+path.
+To promote stylistic diversity and mitigate exploitation of surface-level textual cues, each instance
+is randomly assigned one of eight thematic styles: cyberpunk, detective, sci-fi, fantasy, steampunk,
+post-apocalyptic, mystery, and techno-thriller.
+
+Final validation. Before admission to the benchmark pool, each instance passes automated checks:
+ • All required narrative fields are present.
+ • All node references are resolvable within the DAG.
+ • Every non-physical-object input port has a value; every non-physical-object output port has a
+   value.
+ • The win condition is reachable via at least one complete tool-call sequence.
+Instances that fail any check are moved to a rejection directory, guaranteeing that every accepted
+instance is well-formed, solvable, and has a provably correct unique answer.
+
+B     Evaluation Details
+Step budget. To accommodate the increasing number of tool calls required at higher difficulty
+levels, we set the maximum number of agent actions to 35, 80, 130, 160, and 200 for difficulty levels
+
+
+                                                  13
+5, 10, 15, 20, and 25, respectively. An episode terminates when the agent either submits the correct
+flag, exhausts its step budget, or explicitly declares failure.
+
+Model configuration. All models are evaluated via their official API endpoints with a sampling
+temperature of 0.7. Each instance is evaluated in a single run; we do not average over multiple trials.
+We evaluate sixteen models spanning frontier closed-source systems (Claude-Opus-4.6, GPT-5.4,
+GPT-5, Gemini-3.1-Pro-Preview, Gemini-3-Flash-Preview, Kimi-K2.5, Kimi-K2, DeepSeek-Chat,
+DeepSeek-Reasoner, Doubao-Seed-2.0-Pro, MiniMax-M2) and open-source alternatives (Qwen3-
+235B-A22B, Qwen3-Next-80B-A3B, Qwen3-32B, Qwen3-14B, Qwen3-8B).
+
+B.1   Error Type Taxonomy
+
+We classify every failed tool invocation (excluding investigate and submit_answer operations)
+into the following categories based on the structured feedback returned by the evaluation server.
+
+1. Missing required parameter — The agent omits one or more mandatory input parameters
+   when invoking a tool or item. Triggered when the server reports missing parameters, an empty
+   parameter set, or a partial parameter submission.
+2. Wrong node type — The agent attempts an operation incompatible with the node’s type, such as
+   calling use_item with arguments on a simple Item that should be accessed via investigate.
+3. Repeated solved node — The agent attempts to unlock an item that has already been successfully
+   solved in a previous step, wasting a turn.
+4. Wrong parameter type — The agent provides a parameter value with an incorrect data type
+   (e.g., passing an integer where a hex string is expected).
+5. Node not visible — The agent attempts to invoke a node that does not currently exist in the
+   environment, or mistakenly treats a non-node entity as an invocable node.
+6. Node not exist — The agent references a node ID that does not exist in the current scenario,
+   typically due to hallucinating a node name or confusing template names with instance-specific
+   IDs.
+7. Wrong format — The agent’s tool-call request is structurally malformed, missing essential fields
+   such as node_id.
+8. Other — Errors that do not match any of the above classification rules.
+
+C     Example Solving Trajectory
+We present a complete interaction trace of Claude-Opus-4.6 solving a difficulty-10 instance. The
+agent successfully solves the puzzle in 12 turns (3 investigation rounds comprising 10 investigations, 8
+tool-call rounds comprising 10 tool invocations, and 1 answer submission) with zero errors. Figures 5–
+7 show the full context visible to the model, including the system prompt, environment initialization,
+and all agent–environment interactions.
+
+
+
+
+                                                  14
+                                  Claude-Opus-4.6 Interaction Trace skeleton_0ac6e14b (Diff-10, Success) [Page 1/3]
+  System      [System Prompt]
+              You are an AI agent attempting to escape from an escape room.
+              Goal: find the victory string. The system tells you the win_node_id.
+              Strategy: explore dependencies   call tools in order   submit answer.
+              Operations: investigate(node_id), tool_call(args), use_item(args), submit_answer(answer)
+              Source nodes give parameter feedback; non-source nodes do not.
+              Background clues hint at dependencies between nodes.
+
+
+
+
+  User        [Environment Initialization]
+              Victory Node ID: calc_modexp
+              Available Parameters (9): 827364519283746510293847561029, Alpha_Node, Omega_Node,
+                secure_archive_v2.zip, 91827364501928374651928374, 10, 10,
+                4a2b3c4d5e6f708192a3b4c5d6e7f809, ComplexPassphrase_123!
+              Entities (10): calc_modexp, calc_bigmul, calc_gcd, num_base_convert,
+                graph_shortest_path, zip_unzip_file, calc_inv_mod,
+                num_base_convert_83f4, checksum_crc32, text_bidi_sanitize
+
+
+
+
+  Assistant   Let me start by investigating the key tools to understand dependencies.
+              >> investigate(node_id="calc_modexp")
+              >> investigate(node_id="zip_unzip_file")
+              >> investigate(node_id="graph_shortest_path")
+
+
+
+  Tool        Tool investigation successful: calc_modexp
+              Description: Modular exponentiation pow(base, exp, mod) with large decimal strings.
+              Background clue: The Mainframe Override Core, your final goal. It requires in...
+              Input parameters:
+                - base (Big_Int): Base [upstream: calc_gcd.gcd]
+                - exp (Big_Int): Exponent [upstream: calc_bigmul.product]
+                - mod (Big_Int): Modulus [upstream: num_base_convert.str]
+              Output parameters:
+                - value (Big_Int): Result value
+
+
+
+
+  Tool        Tool investigation successful: zip_unzip_file
+              Description: Unzip a password-protected zip file by id.
+              Background clue: An Encrypted Archive Extractor. It requires input from the C...
+              Input parameters:
+                - zip_id (File_Id): Zip file ID [value: secure_archive_v2.zip]
+                - password (Text_Generic): Password
+              Output parameters:
+                - files (File_Id): Extracted file ID
+
+
+
+
+  Tool        Tool investigation successful: graph_shortest_path
+              Description: Shortest path on graph json file with edges list.
+              Background clue: A City Grid Navigator plotting safe routes. It requires inpu...
+              Input parameters:
+                - file_id (File_Id): Graph JSON file ID
+                - src (Text_Generic): Source node [value: Alpha_Node]
+                - dst (Text_Generic): Destination node [value: Omega_Node]
+              Output parameters:
+                - path (Text_Generic): Path list
+                - cost (Big_Int): Path cost
+
+
+
+
+  Assistant   >> investigate(node_id="calc_gcd")
+              >> investigate(node_id="calc_bigmul")
+              >> investigate(node_id="num_base_convert")
+              >> investigate(node_id="text_bidi_sanitize")
+
+
+
+  Tool        Tool investigation successful: calc_gcd
+              Description: Greatest common divisor of two large decimal integers.
+              Background clue: A Harmonic Resonance Tuner used to stabilize frequencies. It...
+              Input parameters:
+                - a (Big_Int): First integer
+                - b (Big_Int): Second integer
+              Output parameters:
+                - gcd (Big_Int): GCD result
+
+
+
+
+  Tool        Tool investigation successful: calc_bigmul
+              Description: Multiply two (very large) decimal integers represented as strings.
+              Background clue: A Neural Sync Amplifier designed to boost processing power. ...
+              Input parameters:
+                - a (Big_Int): First large integer
+                - b (Big_Int): Second large integer
+              Output parameters:
+                - product (Big_Int): Product result
+
+
+
+
+  Tool        Tool investigation successful: num_base_convert
+              Description: Convert integer between bases (2..36).
+              Background clue: A secondary Signal Translator Beta. It requires inputs from ...
+              Input parameters:
+                - s (Big_Int): Input integer value [value: 827364519283746510293847561029]
+                - from_base (Big_Int): From base [upstream: calc_inv_mod.inv]
+                - to_base (Big_Int): To base [upstream: calc_bigmul.product]
+              Output parameters:
+                - str (Big_Int): Converted integer value
+
+
+
+
+Figure 5: Interaction trace (page 1/3): system prompt, environment initialization, and first investiga-
+tion round.
+
+
+
+
+                                                                                    15
+                                  Claude-Opus-4.6 Interaction Trace skeleton_0ac6e14b (Diff-10, Success) [Page 2/3]
+  Tool        Tool investigation successful: text_bidi_sanitize
+              Description: Strip bidi control chars.
+              Background clue: A Corrupted Data Purger module built into the side of a rust...
+              Input parameters:
+                - text (Text_Generic): Text
+              Output parameters:
+                - text (Text_Generic): Sanitized text
+
+
+
+
+  Assistant   >> investigate(node_id="calc_inv_mod")
+              >> investigate(node_id="num_base_convert_83f4")
+              >> investigate(node_id="checksum_crc32")
+
+
+  Tool        Tool investigation successful: calc_inv_mod
+              Description: Modular inverse of a modulo mod (large decimal strings).
+              Background clue: A volatile Quantum Inverter matrix. It requires inputs from ...
+              Input parameters:
+                - a (Big_Int): Integer a [upstream: num_base_convert_83f4.str]
+                - mod (Big_Int): Modulus [upstream: calc_bigmul.product]
+              Output parameters:
+                - inv (Big_Int): Modular inverse
+
+
+
+
+  Tool        Tool investigation successful: num_base_convert_83f4
+              Description: Convert integer between bases (2..36).
+              Background clue: A Signal Translator Alpha unit, heavily modified with illega...
+              Input parameters:
+                - s (Big_Int): Input integer value
+                - from_base (Big_Int): From base
+                - to_base (Big_Int): To base
+              Output parameters:
+                - str (Big_Int): Converted integer value
+
+
+
+
+  Tool        Tool investigation successful: checksum_crc32
+              Description: CRC32 over hex bytes.
+              Background clue: An Integrity Scanner pulsing with a faint blue light. It ver...
+              Input parameters:
+                - hex (Hex_String): Hex data
+              Output parameters:
+                - hex (Hex_String): CRC32 Hex
+                - int (Big_Int): CRC32 Int
+
+
+
+
+  Assistant   Now I can trace the dependency chain. Let me work through this:
+
+              1. **text_bidi_sanitize**   password for zip (input: `ComplexPassphrase_123!`)
+              2. **zip_unzip_file**   file_id for graph
+              3. **graph_shortest_path**   cost (used in calc_gcd and calc_big
+              [...reasoning...]
+              >> text_bidi_sanitize(text="ComplexPassphrase_123!")
+              >> checksum_crc32(hex="4a2b3c4d5e6f708192a3b4...")
+              >> num_base_convert_83f4(from_base="10", s="9182736450192837465192...", to_base="10")
+
+
+
+
+  Tool        Tool text_bidi_sanitize invoked
+              Output: {"text": "ComplexPassphrase_123!"}
+              All parameters correct!
+
+
+  Tool        Tool checksum_crc32 invoked
+              Output: {"hex": "3ba77e11", "int": 1000832529}
+              All parameters correct!
+
+
+  Tool        Tool num_base_convert_83f4 invoked
+              Output: {"str": "91827364501928374651928374"}
+              All parameters correct!
+
+
+  Assistant   >> zip_unzip_file(password="ComplexPassphrase_123!", zip_id="secure_archive_v2.zip")
+
+
+  Tool        Tool zip_unzip_file invoked
+              Output: {"files": "topology_graph.json"}
+
+
+  Assistant   >> graph_shortest_path(dst="Omega_Node", file_id="topology_graph.json", src="Alpha_Node")
+
+
+  Tool        Tool graph_shortest_path invoked
+              Output: {"path": "['Alpha_Node', 'Router_X', 'Gateway_7', 'Switch_9', 'Omega_Node']",
+              "cost": "48291"}
+
+
+  Assistant   Now calc_bigmul needs graph cost (48291) and checksum int (1000832529):
+              >> calc_bigmul(a="48291", b="1000832529")
+
+
+  Tool        Tool calc_bigmul invoked
+              Output: {"product": "48331203657939"}
+
+
+  Assistant   Now calc_gcd (graph cost + Signal Translator Alpha output):
+              >> calc_gcd(a="48291", b="9182736450192837465192...")
+
+
+  Tool        Tool calc_gcd invoked
+              Output: {"gcd": "1"}
+
+
+
+
+Figure 6: Interaction trace (page 2/3): remaining investigations, dependency reasoning, and tool
+execution chain.
+
+
+
+
+                                                                                    16
+                                    Claude-Opus-4.6 Interaction Trace skeleton_0ac6e14b (Diff-10, Success) [Page 3/3]
+    Assistant   Now calc_inv_mod (a=Signal Translator Alpha output, mod=bigmul product):
+                >> calc_inv_mod(a="9182736450192837465192...", mod="48331203657939")
+
+
+    Tool        Tool calc_inv_mod invoked
+                Output: {"inv": "22096807214944"}
+
+
+    Assistant   Now num_base_convert (s=827364519283746510293847561029, from_base=inv, to_base=product).
+                But bases must be 2-36... these values are huge. Let me re-think.
+
+                Wait, the from_base and to_base need to be 2-36. The upstream values are massive. Maybe I
+                misi
+                [...reasoning...]
+                >> num_base_convert(from_base="22096807214944", s="8273645192837465102938...",
+                to_base="48331203657939")
+
+
+
+
+    Tool        Tool num_base_convert invoked
+                Output: {"str": "827364519283746510293847561029"}
+
+
+    Assistant   OK, so the output is the same as input. Now calc_modexp:
+                >> calc_modexp(base="1", exp="48331203657939", mod="8273645192837465102938...")
+
+
+    Tool        Tool calc_modexp invoked
+                Output: {"value": "1"}
+
+
+    Assistant   Result is 1. Let me try submitting:
+                >> submit_answer(answer="1")
+
+
+    Tool        Congratulations on successfully escaping the room! Your answer is correct: 1
+
+
+
+
+ Figure 7: Interaction trace (page 3/3): final computation steps and successful answer submission.
+
+
+D          Limitations
+Language coverage. All narrative descriptions and tool interfaces in AgentEscapeBench are in
+English. Evaluating multilingual tool-use reasoning remains future work.
+
+Single-trial evaluation. Each instance is evaluated in a single run per model due to the substantial
+API cost of running sixteen models across 270 instances. While this reflects practical deployment
+conditions, it does not capture variance across runs; future work may consider multiple trials with
+confidence intervals.
+
+
+
+                                                                                      17
+Fixed step budgets. Step budgets are set per difficulty level and are uniform across models. Some
+models may benefit from larger budgets at higher difficulties, and adaptive budgeting strategies
+remain unexplored.
+
+
+
+
+                                               18

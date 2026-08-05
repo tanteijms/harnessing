@@ -1,0 +1,1585 @@
+Published as a conference paper at ICLR 2026
+
+
+
+
+DYNAMIC S PECULATIVE AGENT P LANNING
+ Yilin Guan1 Qingfeng Lan2 Fei Sun Dujian Ding3 Devang Acharya4
+ Chi Wang5 William Yang Wang6 Wenyue Hua6
+ 1
+   Johns Hopkins University 2 University of Alberta 3 University of British Columbia
+ 4
+   Avey Research Center 5 Google DeepMind 6 University of California, Santa Barbara
+ yguan29@jh.edu wenyuehua@microsoft.com
+
+
+
+                                             A BSTRACT
+
+         Despite their remarkable success in complex tasks propelling widespread adoption,
+         large language-model-based agents still face critical deployment challenges due to
+         prohibitive latency and inference costs. While recent work has explored various
+         methods to accelerate inference, existing approaches suffer from significant limi-
+         tations: they either fail to preserve performance fidelity, require extensive offline
+         training of router modules, or incur excessive operational costs. Moreover, they
+         provide minimal user control over the tradeoff between acceleration and other
+         performance metrics. To address these gaps, we introduce Dynamic Speculative
+         Planning (DSP), an asynchronous online reinforcement learning framework that
+         provides lossless acceleration with substantially reduced costs without requiring
+         additional pre-deployment preparation. DSP explicitly optimizes a joint objective
+         balancing end-to-end latency against dollar cost, allowing practitioners to adjust
+         a single parameter that steers the system toward faster responses, cheaper oper-
+         ation, or any point along this continuum. Experiments on two standard agent
+         benchmarks demonstrate that DSP achieves comparable efficiency to the fastest
+         lossless acceleration method while reducing total cost by 30% and unnecessary
+         cost up to 60%. Our code and data are available through https://github.
+         com/guanyilin428/Dynamic-Speculative-Planning.
+
+
+
+1    I NTRODUCTION
+
+LLM-based agents have rapidly moved from controlled demonstrations to real-world deployments,
+supporting complex multi-step tasks in domains such as autonomous software engineering (Wu et al.,
+2024), open-world tool use (Shen et al., 2024), and everyday personal assistance (Ge et al., 2024).
+Although LLM-based agents have achieved widespread adoption, practitioners consistently report
+substantial end-to-end latency (Hua et al.; Zhang et al.; 2024b; Saha et al., 2025). This latency
+not only degrades user experience but also limits the feasibility of deploying LLM-based agents in
+time-sensitive scenarios such as real-time decision support (Cai et al., 2025) or interactive tutoring
+(Modran et al., 2024; Piro et al., 2024).
+Multiple lines of research attempt to address the latency bottlenecks. These include approaches such
+as context length reduction (Zhang et al.), step parallelization (Hua et al.; Li et al., 2025; Pan et al.,
+2025), and dual-process thinking that combines fast and deliberate reasoning modes (Saha et al.,
+2025; Lin et al.; Christakopoulou et al.). While these approaches offer various improvements in
+efficiency, there are several common critical limitations: (1) No guarantee on lossless performance
+except ISP: Saha et al. (2025) requires training a router between two agents and Zhang et al. requires
+careful prompt engineering to enable runtime tool-selection, both relying on the quality of the
+additional component. Pan et al. (2025) requires the model to learn to generate parallelizable steps.
+(2) Pre-deployment preparation: Saha et al. (2025); Pan et al. (2025) require training specialized
+modules in the system before deployment, adding complexity and overhead to implementation. (3)
+Lack of user-controllability (Kiefer et al., 2017): Most existing approaches neglect user-controlled
+flexibility in navigating efficiency improvements. This inflexibility becomes particularly problematic
+in the rapidly evolving LLM ecosystem, where pricing structures, model inference speeds, and model
+performance change frequently, and organizations have diverse priorities regarding latency versus
+
+
+                                                    1
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                              episode 1                                      episode 2
+                                                                                       New data for Training:(s = s1 , k = 3)
+                                                                                                             (s = s2 , k = 2)
+   Trainer                                                                                                   (s = s3 , k = 1)
+
+   Predictor                  k=2                          k=3                        k=2
+                                 A       B                  C’             D’            D           E
+                                 ↓       ↓                  ↓              ↓             ↓           ↓
+   Approximation
+                                          A✓                           C✗                                 D✓
+                                           ↓                           ↓                                   ↓
+                                                B✓                                                              E✓
+                                                 ↓                                                               ↓
+   Target
+
+
+                         s1       s2               s3                       s4      s5
+                                                                 Cancel ongoing threads
+                                                                                                                    Time
+
+                                                           Total task time
+             Predictor        Approximation       Target         Trainer        Action execution         Canceled operations
+
+
+Figure 1: Dynamic Speculative Planning with Online Reinforcement Learning. The diagram
+illustrates how DSP adaptively adjusts speculation steps across planning episodes. (1) Predictor
+dynamically infers step values k from current state si , while the Approximation (A) and Target (T)
+agents execute parallelly. (2) When mismatches occur (denoted by ✗), ongoing threads are canceled
+and execution resumes from the last verified step. (3) An asynchronous Trainer collects state-step
+(s, k) pairs from completed episodes, continuously updating the predictor without blocking execution.
+
+
+
+operational costs including router training, prompt engineering, or extra cost brought by parallelizing
+computations.
+In this paper, we propose Dynamic Speculative Planning (DSP), a lossless, user-controllable agent
+planning acceleration framework that requires no pre-deployment preparation. In addition to ensur-
+ing lossless agentic performance via speculative strategy (Hua et al.), DSP introduces three core
+improvements for cost reduction and user-controllability:
+First, we investigate the Pareto frontier of the latency-cost trade-off in speculative agent planning,
+determining the optimal cost for any given latency reduction target. This trade-off is governed by the
+speculation step, which refers to the number of future steps that an approximation agent attempts to
+predict ahead of verification. It determines how aggressively the system parallelizes computation to
+reduce latency. Our analysis reveals that the commonly adopted fixed-speculation-step approach (Hua
+et al.; Leviathan et al., 2023) is fundamentally limited: for complex tasks, aggressive speculation
+produces excessive and redundant agent calls that substantially increase costs, while for simpler tasks,
+conservative speculation fails to deliver sufficient acceleration. Since optimal speculation step is
+highly context-dependent and unknown a priori, fixed steps significantly constrain practical utility.
+Second, we develop a lightweight adaptive speculation step predictor that dynamically determines
+when to suspend speculation, effectively eliminating unnecessary cost while preserving acceleration
+benefits. This predictor employs online reinforcement learning that requires no external datasets,
+preprocessing steps, or dedicated pre-deployment phases. Instead, the system learns to optimize
+speculation step organically as it processes tasks, becoming increasingly efficient over time with zero
+additional infrastructure costs while ensuring immediate deployment benefits.
+Third, based on this dynamic prediction module, we introduce two mechanisms that modulate the
+trade-off between latency and cost: (1) biased step prediction and (2) unbiased step with biased
+offset, allowing practitioners to precisely calibrate system behavior anywhere along the spectrum from
+low-cost/low-speed to high-cost/high-speed operation. By providing fine-grained user control over
+the latency-cost balance, our framework accommodates diverse organizational priorities and adapts
+to the fluctuating pricing structures and inference speeds of the rapidly evolving LLM ecosystem.
+
+
+                                                             2
+Published as a conference paper at ICLR 2026
+
+
+
+
+The structure of our system is presented in Figure 1. Our empirical evaluation across two standard
+agent benchmarks demonstrate that DSP achieves the efficiency of the fastest lossless acceleration
+methods, while reducing total cost by up to 30%, cutting unnecessary cost by 60%, and preserving
+comparable acceleration, demonstrating the effectiveness of the framework.
+
+
+2    R ELATED W ORK
+
+Latency in LLM-based Agent LLM-based agents have gained widespread adoption in real-world
+applications Ge et al. (2024); Wu et al. (2024) due to their strong planning capabilities. However,
+significant latency issues have been documented across multiple domains: Jaech et al. (2024) reports
+24-hour processing windows for o1-based agents in engineering tasks, while Elfleet & Chollet (2024)
+and Liu et al. (2024a) notes that perceived latency and extended inference time negatively impacts
+user experience and render LLM agents unsuitable for real-time applications such as virtual reality
+and gaming.
+Several research directions have emerged to address latency challenges. System 1.x Saha et al.
+(2025) leverages dual-process theory of cognition Evans (2003); Hua & Zhang (2022), dynamically
+substituting the primary backbone with smaller models when planning subtasks are identified as
+straightforward, thereby reducing individual inference times. EcoAct Zhang et al. addresses a
+different source of delay by optimizing prompt length through the selective omission of tool descrip-
+tions irrelevant to the current step. Interactive Speculative Planning (ISP) Hua et al. accelerates
+execution by parallelizing action generation and verification, transforming the inherently autoregres-
+sive planning pipeline to non-autoregressive. However, a critical gap exists in the literature: these
+approaches either compromise performance guarantees to achieve acceleration, require extensive
+pre-deployment preparation, or incur prohibitive computational costs without providing mechanisms
+to control latency trade-offs. Our work bridges this gap by introducing a lossless self-optimizing,
+zero-setup framework based on speculative execution that can adaptively balance latency reduction
+against operational costs, providing the first comprehensive solution for deploying accelerated LLM
+agents in diverse real-world contexts with varying efficiency requirements.
+Speculative execution Kocher et al. (2020); Xiao et al. (2020) originated in computer architecture
+to reduce latency by executing instructions before confirmation, with roll back mechanisms for
+incorrect speculations. Speculative decoding Zhang et al. (2024a); Leviathan et al. (2023) adapts this
+principle to LLMs: an efficient draft model predicts multiple future tokens, which a more capable
+while slow target model verifies in parallel. Tokens that pass verification are committed to the output,
+while rejected tokens are regenerated, ensuring lossless performance. To improve efficiency, one
+line of work aligns draft models with target models through online distillation methods Liu et al.
+(2024b); Zhou et al. (2024); Ouyang et al. (2024); Gui et al. (2024) or training a dependent head Cai
+et al. (2024); Li et al. (2024a). Another line of work adapts dynamic draft lengths strategies such
+as Liu et al. (2025); Li et al. (2024b); Mamou et al. (2024). ISP extends this paradigm to agent
+planning, where an approximation agent (A) generates tentative planning steps while a stronger target
+agent (T) verifies them asynchronously. While ISP’s plug-and-play approach preserves planning
+performance, its fixed speculation step leads to either excessive costs or insufficient acceleration.
+Our work addresses this limitation by developing a dynamic speculation system that automatically
+determines optimal steps through online reinforcement learning, significantly reducing costs while
+preserving speed. Additionally, we introduce user-controllable mechanisms that expose the latency-
+cost continuum, enabling precise system calibration based on operational priorities, a capability
+absent in all previous speculative execution approaches.
+
+
+3    W HY IS S PECULATIVE P LANNING E XPENSIVE ?
+
+Speculative planning extends the principle of speculative execution to multi-step sequential decision
+making in LLM-based agents. This approach employs a dual-agent architecture with a “draft-and-
+verify” paradigm to accelerate planning while preserving solution quality. In this framework, a
+computationally efficient A rapidly generates a sequence of candidate actions, while simultaneously
+the more capable T (the original planning agent) utilizes the prefix trajectory from the A to simulta-
+neously generate its own next actions as verification of the proposals of A. This parallel processing
+architecture enables multiple verification steps to proceed concurrently rather than sequentially. When
+
+
+                                                   3
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                                                                                                                                                   Plan A Plan B         Plan C     Plan D Plan E Plan F
+                                                                                                                                                                      ↓     ↓              ↓           ↓     ↓      ↓
+                                                                                                                                   Approximation
+
+                                                                                                                                                                             Plan A ✓
+                                                                                                                                                                                 ↓
+                                         Plan A Plan B                    Plan C     Plan D                                                                                             Plan B ✓
+                                            ↓     ↓                         ↓           ↓                                                                                                   ↓
+Approximation                                                                                                                                                                                         Plan C ✓
+                                                                                                                                                                                                          ↓
+                                                                                                                                                                                                                       Plan D ✗
+                                                    Plan A ✓                           Plan C ✓                                                                                                                           ↓
+                                                        ↓                                  ↓                                                   Target
+                                                               Plan B ✓                           Plan D ✗
+               Target                                              ↓                                 ↓
+
+
+
+                                step 1     step 2               step 3      step 4                                                                        step 1    step 2    step 3       step 4    step 5   step 6
+                                                                                                             Time                                                                                                      Cancel
+                                                                                                                                                                                                                                  Time
+                                                                                                                                                                                                                        plan
+                                                          Long total task time                                                                                                 Short total task time
+
+                              (a) speculative step too small (k = 2).                                                                                   (b) speculative step too large (k = 6).
+Figure 2: Limitations of fix speculative step approaches. We denote the number of speculative steps
+as k. A small k limits acceleration although it avoids waste, while a large k increases speedup at the
+cost of redundant computation when mismatches occur (step 5 & 6 is wasted in (b)).
+
+                      80000                                                                                                                  160000
+                                         Normal Plan                                                                                                           Normal Plan
+                      70000                                                                                                                  140000            SpecPlan (k=2)
+                                         SpecPlan (k=2)
+
+
+
+                                                                                                                        Token Count / Task
+ Token Count / Task
+
+
+
+
+                      60000              SpecPlan (k=4)                                                                                      120000            SpecPlan (k=4)
+                      50000              SpecPlan (k=6)                                                                                      100000
+                                                                                                                                                               SpecPlan (k=6)
+                      40000                                                                                                                  80000
+                      30000                                                                                                                  60000
+                      20000                                                                                                                  40000
+                      10000                                                                                                                  20000
+                         0                                                                                                                        0
+                                 A-P         A-G          T-P T-G Total-P Total-G Total                                                                  A-P       A-G          T-P T-G Total-PTotal-G Total
+                                                           Token Cost Type                                                                                                       Token Cost Type
+                                                    (a) Direct-ReAct                                                                                                     (b) CoT-MAD
+Figure 3: Token cost breakdown under speculative planning for different fixed k values on the
+OpenAGI benchmark, shown for two distinct A–T configurations: (a) Direct (A) with ReAct (T),
+and (b) CoT (A) with Multi-Agent Debate (T). Each bar contains four segments: A’s prompt (A-P)
+and generation (A-G) tokens, and T’s prompt (T-P) and generation (T-G) tokens. These components
+are also aggregated into total prompt (Total-P)and generation tokens (Total-G), and overall total
+tokens (Total). In both subfigures, higher values of k result in substantially greater total token costs.
+
+
+T confirms alignment with A’s proposals, those actions are immediately committed to the final plan.
+This verification process proceeds in parallel threads, significantly reducing the end-to-end latency
+compared to traditional autoregressive planning. Whenever divergence occurs, where T proposes
+a different action than the A, the system adopts T’s alternative and continues planning from this
+corrected trajectory. This mechanism ensures that the final execution path always conforms to T’s
+policy while achieve substantial acceleration.
+Speculative Planning Cost Broken-Down. While speculative execution provides acceleration in
+a lossless manner, it inevitably introduces additional token consumption. As shown in Figure 2b,
+this overhead becomes particularly significant when k (the number of speculative steps) is large,
+motivating the need for a more adaptive planning approach. In this section, we aim to understand
+where the major overheads arise by systematically breaking down the costs of speculative planning
+under different fixed-k settings. Redundant costs arise when token consumption does not contribute to
+the final generated plan or acceleration, which can be divided into four main components: redundant
+(1) the prompt tokens and (2) the generation tokens consumed by A, and (3) the prompt tokens
+and (4) the generation tokens consumed by T. Figure 3 provides a detailed breakdown of token
+consumption for each component, comparing normal planning against fixed-k speculative planning
+across different ks with 2 speculative planning configurations.
+Approximation agent incurs excessive wasted token generation when the speculative step k exceeds
+the number of correct steps the agent can generate sequentially. When a mismatch occurs before
+reaching k, all subsequent generated steps become wasted. This effect intensifies with large-k, where
+frequent divergence at steps smaller than k leads to more discarded tokens. As shown in Figure 3, A’s
+waste primarily stems from prompt tokens rather than generation tokens. This occurs because prompts
+
+
+                                                                                                                    4
+Published as a conference paper at ICLR 2026
+
+
+
+
+contain lengthy environment descriptions, task details, and action histories, while generations are
+relatively brief, consisting only of actions and possibly some reasoning thoughts.
+Target agent also incurs excessive wasted token from mismatches between A and T. These mis-
+matches introduce two additional sources of redundant costs: (1) Completed T steps: When
+mismatches occur, all subsequent completed target steps become invalid, wasting their prompt and
+generation tokens entirely. (2) Ongoing target steps: All subsequent in-progress target steps after a
+mismatch are immediately canceled. These steps may have already initiated LLM calls, consumed
+prompt tokens, and generated partial outputs before forced cancellation. This type of waste grows
+proportionally with k because speculative planning concurrently launches A and T at each step.
+Larger k naturally lead to more target steps running ahead of validation, amplifying potential waste
+caused by each mismatch.
+Variation of Optimal k An optimal k is defined as the number of speculative steps from the current
+state up to the first mismatch, achieving maximal speedup without generating any invalid tokens. The
+analysis of 312 tasks from the OpenAGI benchmark reveals substantial variability in the optimal
+speculation step k even within the same task. For each task, we computed the maximum and minimum
+optimal k across different execution trajectories, as well as the variance and the difference (max–min)
+of these values: on average across tasks, the maximum optimal k was 3.53 and the minimum was
+1.60, with a mean variance of 1.46 and an average range of 1.93. The observed intra-task variability
+in optimal k suggests that a fixed setting is inadequate for diverse scenarios.
+Implications for Dynamic Speculative Planning The cost analysis and heterogeneity of optimal
+k reveal an inherent tension in speculation step selection: the optimal k varies significantly across
+different planning stages within a single task and thereby small k limits acceleration by under-utilizing
+available concurrency, while large k frequently trigger excessive token generation which increase
+costs. Due to the heterogeneous difficulty of step proposals within tasks, no single optimal k exists
+throughout the plan. Therefore by adaptively modulating k based on contextual factors, such as task
+characteristics, step complexity, and prediction confidence, a dynamic approach should strategically
+balance acceleration and efficiency.
+Beyond mere adaptation to task characteristics, a dynamic approach also creates an opportunity
+for user-controlled efficiency trade-offs. As model pricing structures and organizational priorities
+evolve, the optimal balance between latency reduction and cost efficiency varies considerably across
+deployment contexts. Some applications may prioritize near-instantaneous responses regardless of
+cost (i.e., critical decision support) or operate in environments where prompt tokens are inexpensive,
+thus minimizing the financial impact of additional token generation. Others may emphasize cost
+efficiency with moderate acceleration (i.e., batch processing systems) or operate under constraints
+where excessive generation tokens or high-priced prompt tokens significantly impact operational bud-
+gets. By exposing this latency-cost continuum through configurable parameters, dynamic speculative
+planning empowers practitioners to precisely calibrate the system.
+
+
+4    DYNAMIC S PECULATIVE P LANNING WITH U SER C ONTROLLABILITY
+
+Dynamic Speculative Planning begins with a simple intuition: once A has produced a few actions, it
+is often possible to forecast how many additional actions it will generate correctly before T must
+intervene. Rather than selecting k heuristically or relying on an expensive offline model, we learn to
+predict it online while the system is running. When a mismatch happens, the system logs a training
+pair (partial trajectory, k) for training a small DistilBERT-based regressor whose training cost can be
+negligible compared with inference cost of a single LLM call. To maintain system responsiveness,
+the predictor training is done asynchronously: for every newly collected datapoints, an independent
+thread fine-tunes the predictor to convergence and then preserves the updated checkpoint. The
+orchestration layer always utilizes the most recent checkpoint, so learning progresses without ever
+blocking agent planning.
+Compared to offline training, our online, multi-threaded training regimen offers two key advantages:
+(1) Real-time adaptation: the predictor is continuously updated with the most recent user interactions,
+keeping it aligned with the current usage distribution. (2) Prompt cost savings: the system begins
+reducing expenses as soon as new data arrive, without waiting to curate a large offline dataset, which
+is expensive and inconvenient.
+
+
+                                                   5
+Published as a conference paper at ICLR 2026
+
+
+
+
+4.1   S PECULATIVE -S TEP C ONTROL AS VALUE P REDICTIONS
+
+As mentioned above, dynamic speculative planning requires effectively predicting the k for each
+(partial) trajectory and updating the predictor online for continuous adaptation. These requirements
+make online reinforcement learning a suitable framework. We formalize speculative step prediction
+as a state-value prediction problem in reinforcement learning and apply Temporal-Difference
+(TD) learning (Sutton & Barto, 2018) to online update this state-value function.
+Formally, let ∆(X) be the space of all probability distributions supported over the set X. Consider a
+Markov decision process (MDP), M = (S, A, P, p0 , R, γ), where the state space S is a set of token
+sequences, the action space A is a set of speculative steps, P : S × A → ∆(S) is the transition
+function, the initial state distribution p0 is a probability distribution over the prompt dataset Q (i.e.,
+p0 ∈ ∆(Q)), R : S × A → R is the reward function, and γ ∈ [0, 1] is the discount factor.
+An approximation agent A interacts with the MDP based on a policy π : S → ∆(A). Specifically,
+for each episode, the agent starts from a prompt s0 ∼ p0 (·). At each time-step t, it observes the
+state st ∈ S, takes an action (i.e., a speculative step) at ∼ π(·|st ), transitions to a new state st+1
+and receives a scalar reward rt+1 = R(st , at ). The episode ends when an approximation-target
+mismatch is met. In our case, st+1 is simply a concatenation of the token sequences of st and at ,
+i.e., st+1 = st |at . We also set γ = 1. After an episode ends, we get a complete trajectory and it
+is formally defined as τ = (s0 , a0 , r1 , s1 , . . . , sT ), where T is the final time-step. Define return Gt
+over τ as the total (discounted) reward from time-step t:
+                                                T
+                                                X −1
+                                         Gt =          γ i−t R(si , ai ).
+                                                i=t
+
+A state-value function is defined as the expected return under policy π:
+                                         Vπ (s) = Eπ [Gt |st = s].
+
+The reward function is designed so that the return Gt corresponds to the number of speculative steps
+at time-step t. Specifically, if the speculative step at (generated by A) matches the one generated by
+T, we set R(st , at ) = 1; otherwise, A gets zero reward and the episode ends immediately. Under
+this reward setting, the state-value Vπ (s) is essentially the expected number of speculative steps of
+state s.
+In practice, Vπ is usually approximated by a neural network Vθ , where θ denotes the network weights.
+To learn a good approximation of Vπ , we apply TD learning and minimize the following loss function:
+                                      Lθ = Eτ ∼π [(Gλt − Vθ (st ))2 ],                                    (1)
+
+where Gλt is known as λ-return (Sutton & Barto, 2018). Formally, it is defined as
+                                             −t−1
+                                            TX
+                            Gλt = (1 − λ)             λn−1 Gt:t+n + λT −t−1 Gt ,                          (2)
+                                             n=1
+
+where Gt:t+n = rt+1 + γrt+2 + · · · + γ n−1 rt+n + γ n Vθ (st+n ) and λ ∈ [0, 1]. The usage of λ-return
+offers a flexible way to achieve a better bias-variance tradeoff by interpolating between Monte Carlo
+return Gt (when λ = 1) and 1-step TD target rt+1 + γVθ (st+1 ) (when λ = 0). It is worth noting
+that when λ = 1 and γ = 1, TD learning in this context reduces to online supervised learning since
+G1t = Gt = k, thus our learning framework is a more generalized framework and achieves superior
+performance compared to purely supervised training (detailed in Section A.8).
+Prediction Decoupled Data Collection. To ensure unbiased data collection, DSP logs pairs (st , Gλt )
+only when A actually fails, rather than when the speculative budget is exhausted. Consider an
+under-speculation scenario in which A can generate k1 consecutive valid actions, but the predictor
+predicts k2 (k2 < k1 ) actions. If training data are collected only for k2 steps, we would underestimate
+and gradually bias the predictor toward conservative strategies. To eliminate this bias, DSP records
+training samples at the actual failure point (k1 ). This ensures that prediction errors affect only system
+cost and efficiency without biasing the training data , thereby eliminating the need to counteract
+systematic underestimation.
+
+
+                                                        6
+Published as a conference paper at ICLR 2026
+
+
+
+
+State-Value Estimation Formulation. DSP frames the speculation problem as value prediction,
+rather than policy optimization. In our case, both agents (A and T) are fixed, where A controls the
+policy π and T is part of the environment. Moreover, the inherent nature of speculative planning
+guarantees that the prediction of k values does not alter the distribution of generated trajectories.
+Thus, DSP curates data incrementally only to estimate the expected returns under the fixed policy,
+avoiding the stability issues caused by policy optimization.
+
+4.2   M ULTI -T HREAD O NLINE L EARNING
+
+To minimize inference latency and update overhead, our system adopts a fully asynchronous learning
+framework that decouples predictor inference and training from the core execution pipeline: (1)
+asynchronous inference for parallel execution: To mitigate the impact of predictor latency on
+system throughput, we perform speculative step prediction asynchronously at the start of each episode.
+The predictor runs concurrently with A’s planning step, and typically completes before A’s current
+step finishes. This parallelism effectively hides prediction latency. (2) asynchronous training for
+continuous adaptation: To adapt to evolving task distributions, the predictor is updated online
+via a decoupled training-inference architecture. We maintain two models: a training predictor that
+undergoes continuous updates, and an inference predictor that serves all runtime inference requests.
+Upon completion of each speculative episode, an asynchronous thread is launched independently
+of the core planning pipeline to train the predictor. Once the training finishes, updated weights are
+immediately synchronized to the in-memory inference predictor.
+
+4.3   C ONTROLLING THE C OST-L ATENCY T RADE -O FF
+
+In speculative planning, the balance between cost and latency is intrinsically tied to the predicted
+step k. Thus, by adjusting the estimation bias of the step k, we allow users to control the trade-off
+between cost and latency according to their specific needs. There are in general two approaches for
+adjusting the speculative step k: one implemented during predictor training through modified loss
+functions, and another applied at inference time through post-prediction adjustment parameters.
+Biased k Prediction.       One method to flexibly modulate the estimation bias of step values is
+to implement expectile regression (Kostrikov et al., 2022) during training. This approach applies
+asymmetric penalties that systematically shift the predicted values in a desired direction, allowing for
+principled control over the bias-variance tradeoff in step prediction. Essentially, expectile regression
+generalizes ordinary least square (OLS) regression by replacing (symmetric) mean squared error
+(MSE) with an asymmetric MSE: E(x,y)∼D [Lτ2 (y − f (x))] where Lτ2 (u) = |τ − 1(u < 0)|u2 and
+τ ∈ (0, 1) determines which expectile to estimate. The loss reduces to MSE when τ = 0.5.
+In DSP, we apply expectile regression to train the step predictor Vθ (s), by simply replacing MSE in
+Equation (1) with the asymmetric MSE: Lθ = Eτ ∼π [Lτ2 (Gλt − Vθ (st ))]. By tuning the value of τ ,
+we can flexibly balance cost and latency in dynamic speculative planning. When τ > 0.5, a negative
+prediction error (Gλt − Vθ (st ) < 0) incurs a lower penalty, causing Vθ (s) to overestimate Gλt , which
+leads to faster execution but higher cost. Conversely, when τ < 0.5, Vθ (s) tends to underestimate
+Gλt , resulting in lower cost but increased execution latency.
+k with Biased Offset. Another way to flexibly control the bias is to directly add or minus some offset
+to the unbiased predicted k without retraining the predictor. This method offers a straightforward
+and convenient mechanism for implementing user-controlled preferences in the latency-cost tradeoff.
+After the predictor generates its initial unbiased estimate k̂, we apply a user-specified bias parameter
+β ∈ N to obtain the final step value: k = max(1, k̂ + β). Positive values of β shift predictions
+toward more aggressive speculation while negative values produce more conservative predictions.
+The maximum function ensures that the final step is at least 1, maintaining a valid speculation step.
+
+5     M AIN E XPERIMENT
+This section describes the experimental setup and evaluation results. We assess our approach on two
+benchmarks: OpenAGI (Ge et al., 2024) which focuses on complex decision-making tasks that require
+reasoning over both vision and language modalities including 312 multi-step tasks, and TravelPlanner
+(Xie et al., 2024) which targets travel planning scenarios with 180 tasks. We evaluate the performance
+
+
+                                                   7
+Published as a conference paper at ICLR 2026
+
+
+
+
+    Table 1: Dynamic k vs. Fixed k Strategies on OpenAGI benchmark with GPT backbone.
+                              Direct-ReAct (Setting 1)                             CoT-MAD (Setting 2)
+ Mode
+                   T (×)   P (×)   G (×)   Cost (×)      MC      K     T (×)   P (×)   G (×)   Cost (×)   MC      K
+ Fix (k = 2)        1.00    1.00    1.00     1.00        3.00   2.00    1.00    1.00    1.00     1.00     3.00   2.00
+ Fix (k = 4)        0.92    1.56    1.23     1.41        4.95   4.00    0.83    1.41    1.38     1.37     4.97   4.00
+ Fix (k = 6)        0.90    2.24    1.57     1.92        6.32   6.00    0.81    1.87    1.75     1.77     6.44   6.00
+ Dyn. (τ =0.5)      1.01    0.87    0.91     0.88        4.33   1.78    0.98    0.95    0.95     0.95     4.44   2.10
+ Dyn. (τ =0.8)      0.97    0.97    0.98     0.97        4.41   2.33    0.89    1.04    1.04     1.04     4.73   2.67
+ Dyn. (τ =0.9)      0.95    1.04    1.00     1.02        4.56   2.47    0.86    1.12    1.11     1.11     5.22   3.03
+ Dyn. (τ =0.95)     0.94    1.12    1.07     1.09        4.75   2.88    0.85    1.26    1.25     1.24     5.64   3.58
+ Dyn. (τ =0.99)     0.91    1.32    1.19     1.25        5.24   3.59    0.82    1.41    1.37     1.37     5.87   4.06
+ Dyn. (offset=1)    0.92    1.10    1.06     1.08        4.86   2.75    0.88    1.11    1.09     1.10     4.95   2.80
+ Dyn. (offset=2)    0.90    1.33    1.15     1.25        5.13   3.47    0.80    1.29    1.27     1.27     5.60   3.99
+
+
+
+of our dynamic speculative planning framework and compare it to a set of baselines.We also provide a
+comprehensive evaluation of the predictor’s performance by evaluating both its prediction accuracy
+and warm-up speed (experiment details in Section A.6).
+Baselines are chosen to demonstrate the advantages of our approach across three multiple dimensions.
+(1) We compare against fixed-k speculative planning (k ∈ {2, 4, 6}) to show the effectiveness of
+dynamic k selection over static approaches that ignore environment characteristics and task require-
+ments. (2)We include a non-contextual dynamic optimization baseline using Bayesian Optimization
+to demonstrate the necessity of our sophisticated neural predictor (detailed in Section A.7). (3)
+Additionally, we evaluate supervised fine-tuning approaches within our framework to highlight the
+advantages of our RL formulation (detailed in Section A.8).
+The speculative step predictor uses DistilBERT for its efficiency and expressive capacity in forecast-
+ing the speculation step k from a given state. The model is fine-tuned using expectile regression to
+learn the bias and adaptively adjust its predictions based on the collected data. The model is optimized
+using AdamW with a learning rate of 1 × 10−5 , batch size 16. Each training process iterates over 3
+epochs on a randomly sampled replay buffer (size 2,500). For multi-step return estimation, we adopt
+λ-return blending (λ = 0.95) to balance bias-variance trade-offs during reward propagation.
+LLM backbones for agents from the GPT and DeepSeek families are used in DSP. Below are
+their cost profiles: (1) GPT-4.1-mini costs $0.40/$1.60 (prompt/generation per million tokens). (2)
+DeepSeek: We use DeepSeek-chat as A’s backbone and DeepSeek-reasoner as T’s backbone, with
+respective costs of $0.27/$1.10 and $0.55/$2.19.
+Four DSP configurations are utilized for experiments: (1) Direct-Generation: A generates the action
+directly for each step in a single LLM call, without any intermediate reasoning. (2) Chain-of-Thought
+(CoT): A first reasons about the current step and then generates the action based on the reasoning,
+all within a single LLM call (Wei et al., 2022). (3) ReAct: T first deliberates on the action to take,
+then generates the action through two distinct LLM calls (Yao et al., 2023). (4) Multi-agent Debate
+(MAD): two target agents debate in two rounds, with each agent proposing and refining actions.
+Evaluation Metrics are designed along three critical dimensions to assess speculative planning (SP)
+systems: latency reduction, resource overhead, and concurrency dynamics. This triad captures the
+trade-offs in real-world deployment, where effective systems must accelerate task completion while
+respecting resource constraints and API concurrency limits. For latency reduction and resource
+overhead, we adopt fixed k = 2 as the baseline configuration for evaluating various speculation
+strategies, as it represents the minimal non-trivial setting that offers meaningful acceleration with
+minimal resource cost: on the OpenAGI benchmark, the fixed k = 2 configuration typically provides
+15%-25% time reduction compared to sequential planning. Efficiency and economy metrics are
+reported as ratios relative to the fixed k = 2 baseline. T(×), P(×), G(×), and Cost(×) represent
+relative latency, prompt token usage, generation token usage, and monetary cost, respectively. M C
+denotes average peak concurrency (maximum parallel LLM calls), and K is the average predicted
+step length per episode. (Detailed definition in Section A.2)
+
+5.1 M AIN E XPERIMENT R ESULT
+As shown in Table 1, Table 2, Section 5.1.1, and Figure 7, our experiments validate that DSP achieves
+superior Pareto efficiency compared to fixed-k baselines. Key findings include:
+
+
+                                                           8
+Published as a conference paper at ICLR 2026
+
+
+
+
+ Table 2: Dynamic k vs. Fixed k Strategies on OpenAGI benchmark with DeepSeek backbone.
+
+                              Direct-ReAct (Setting 3)                             CoT-MAD (Setting 4)
+ Mode
+                   T (×)   P (×)   G (×)   Cost (×)      MC      K     T (×)   P (×)   G (×)   Cost (×)   MC      K
+ Fix (k = 2)        1.00    1.00    1.00     1.00        3.00   2.00    1.00    1.00    1.00     1.00     3.00   2.00
+ Fix (k = 4)        0.89    1.58    1.50     1.55        4.92   4.00    0.89    1.51    1.47     1.49     4.94   4.00
+ Fix (k = 6)        0.87    2.04    1.86     1.98        6.33   6.00    0.87    1.86    1.80     1.83     6.59   6.00
+ Dyn. (τ =0.5)      1.04    0.93    0.94     0.93        3.89   1.69    1.07    0.94    0.94     0.94     3.78   1.54
+ Dyn. (τ =0.8)      0.98    1.02    1.02     1.02        4.20   2.08    0.97    1.08    1.08     1.08     4.57   2.31
+ Dyn. (τ =0.9)      0.95    1.12    1.12     1.12        4.45   2.58    0.93    1.16    1.15     1.16     4.69   2.65
+ Dyn. (τ =0.95)     0.92    1.17    1.19     1.18        4.78   2.83    0.90    1.24    1.22     1.23     5.12   3.12
+ Dyn. (τ =0.99)     0.88    1.42    1.40     1.41        5.46   3.85    0.88    1.39    1.36     1.38     5.29   3.75
+ Dyn. (offset=1)    0.93    1.11    1.12     1.11        4.39   2.58    0.91    1.15    1.15     1.15     4.48   2.80
+ Dyn. (offset=2)    0.87    1.35    1.34     1.34        4.99   3.53    0.88    1.36    1.33     1.35     5.38   3.85
+
+
+                              Direct-ReAct (Setting 1)                             CoT-MAD (Setting 2)
+ Mode
+                   T (×)   P (×)   G (×)   Cost (×)      MC      K     T (×)   P (×)   G (×)   Cost (×)   MC      K
+ Fix (k = 2)        1.00    1.00    1.00     1.00        3.00   2.00    1.00    1.00    1.00     1.00     3.00   2.00
+ Fix (k = 4)        0.89    1.95    1.39     1.95        5.00   4.00    0.96    1.48    1.22     1.46     4.62   4.00
+ Fix (k = 6)        0.87    2.86    1.67     2.91        6.99   6.00    0.97    1.67    1.25     1.64     5.37   6.00
+ Dyn. (τ =0.5)      1.05    0.81    0.92     0.80        4.28   1.46    1.05    0.85    0.88     0.84     4.09   1.30
+ Dyn. (τ =0.8)      0.99    0.95    0.97     0.93        4.60   1.88    1.05    0.86    0.89     0.85     4.00   1.42
+ Dyn. (τ =0.9)      0.95    1.06    1.03     1.04        4.96   2.21    1.01    0.99    0.96     0.98     4.03   1.79
+ Dyn. (τ =0.95)     0.93    1.20    1.09     1.18        5.19   2.55    0.98    1.02    0.97     1.01     4.00   2.10
+ Dyn. (τ =0.99)     0.92    1.49    1.20     1.48        5.32   3.10    0.96    1.25    1.13     1.24     4.58   2.94
+ Dyn. (offset=1)    1.03    0.96    0.97     0.94        4.31   2.30    0.99    1.05    1.01     1.04     4.08   2.16
+ Dyn. (offset=2)    0.99    1.16    1.04     1.12        4.91   3.22    0.98    1.33    1.16     1.32     4.33   2.98
+
+
+
+5.1.1   C OST-E FFICIENCY D OMINANCE
+DSP demonstrates strict Pareto dominance through two operational modes:
+(1) Equivalent Latency, Lower Cost. On the OpenAGI benchmark:
+   • In setting 1, Dyn. (τ = 0.99) and Dyn. (offset = 2) achieves comparable time reduction
+     to Fix (k = 6) with a 34.9% (1.25× compared with 1.92× as in Table 1) reduction in cost.
+     Dyn. (offset = 1) saved 23.4% total cost compared to Fix (k = 4) with comparable latency
+     reduction. Compared to Fix (k = 2), Dyn. (τ = 0.5) achieves a similar latency reduction and a
+     substantial 12% decrease in token cost.
+   • In setting 2: Dyn. (τ = 0.95) achieves comparable latency reduction to Fix (k = 4) while
+     saving 9.49% cost. Dyn. (offset = 2) yields a marginally better acceleration than Fix (k = 6),
+     and significantly reduces token cost by 28.25%.
+   • In setting 3: Dyn. (τ = 0.99) and Dyn. (offset = 2) saves 6.78% and 10.67 % cost compared
+     to Fix (k = 4) with a marginal acceleration improvement.
+   • In setting 4: Dyn. (τ = 0.99) saves 7.38% cost compared to Fix (k = 4) with comparable
+     latency reduction. On the Travel Planner benchmark: Dyn. (τ = 0.8) achieves a 7% reduction
+     in cost in setting 1, along with modest latency improvements compared to Fix (k = 2).
+(2) Equivalent Cost, Faster Execution. On the OpenAGI benchmark:
+   • In setting 1, Dyn. (τ = 0.9) delivers 5% relative acceleration over Fix (k = 2), only consuming
+     2% more cost.
+   • In setting 2, Dyn. (τ = 0.5) provides 8% better latency reduction while consuming 5% less
+     cost than Fix (k = 2).
+   • In setting 4, Dyn. (offset = 2) requires 9.52% fewer cost to surpass Fix (k = 4).
+DSP consistently outperforms all fixed-k baselines in terms of cost-effective acceleration in all the
+settings, demonstrating its adaptability and generality. We provide a comprehensive analysis of
+unnecessary cost reduction and time acceleration relative to sequential planning in Section A.3, which
+
+
+                                                           9
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                       Fixed k                                                                                                                 Fixed k
+                            200        Dynamic                                                          k=6                                                    Dynamic                                                          k=6
+
+
+
+
+                                                                                                                     Generation Token Increase (%)
+                                       Dynamic offset                                                                                                80        Dynamic offset
+Prompt Token Increase (%)
+                            150
+                                                                                                                                                     60
+                                                                                                     k=4                                                                                                                     k=4
+                                             Better Performance                                                                                                      Better Performance                              =0.99
+                            100        (Less Tokens, More Time Saved)                        =0.99                                                   40        (Less Tokens, More Time Saved)
+                                                                                                     offset=2                                                                                              =0.95             offset=2
+                                                                                   =0.95                                                                                         k=2
+                             50                          k=2                                                                                         20                                 =0.8                   offset=1
+                                                                =0.8                   offset=1
+                                                =0.5                   =0.9                                                                                             =0.5                   =0.9
+
+                              0                                                                                                                       0
+                                  14       16           18      20            22           24          26                                                 14       16           18      20            22           24           26
+                                                         Time Decreased (%)                                                                                                      Time Decreased (%)
+                              (a) Prompt Token Increase vs Time Decrease                                                                       (b) Generation Token Increase vs Time Decrease
+
+Figure 4: Performance trade-off between acceleration and token increase between Fix-k, Dynamic-τ
+and Dynamic-offset SP. (a) Prompt token and (b) Generation token increase vs. latency reduction,
+both relative to a normal-plan baseline. Detailed metric definitions and corresponding performance
+analysis are provided in Section A.2 and Section A.3.
+
+
+also demonstrates DSP’s ability to effectively identify and exploit parallelism opportunities in a variety
+of reasoning pipelines. We also provide wall clock time analysis in Section A.12, demonstrating that
+DSP quickly stabilizes near the optimal latency-cost region and achieves Pareto-frontier fast.
+
+
+6                                 C ONCLUSION
+
+We presented Dynamic Speculative Planning (DSP), a method that addresses fixed-step speculative ex-
+ecution limitations in LLM-based agents through lightweight online reinforcement learning requiring
+no pre-deployment preparation. Our evaluation demonstrates DSP reduces redundant computational
+overhead by up to 60% and overall cost by 30% while maintaining acceleration benefits, with user-
+controllable parameters enabling precise calibration of latency-cost tradeoffs. This advancement
+improves the viability of deploying sophisticated agents in latency-sensitive real-world applications.
+
+
+7                                 R EPRODUCIBILITY S TATEMENT
+
+We      provide     our     implementation      at    https://github.com/guanyilin428/
+Dynamic-Speculative-Planning.git. The repository includes a detailed README file
+with step-by-step instructions to reproduce our experiments. All model hyperparameters and training
+settings are clearly stated in the experimental setup section (see Section 5).
+
+
+8                                 E THICS S TATEMENT
+
+This work does not involve human subjects, sensitive personal data, or information that could raise
+privacy concerns. The datasets and benchmarks we use are publicly available, and our methods do
+not introduce discrimination or unfair bias. We believe our research poses no foreseeable ethical risks
+and adheres to the ICLR Code of Ethics.
+
+
+R EFERENCES
+Leng Cai, Junxuan He, Yikai Li, Junjie Liang, Yuanping Lin, Ziming Quan, Yawen Zeng, and Jin Xu.
+  Rtbagent: A llm-based agent system for real-time bidding. In Companion Proceedings of the ACM
+  on Web Conference 2025, pp. 104–113, 2025.
+
+Tianle Cai, Yuhong Li, Zhengyang Geng, Hongwu Peng, Jason D. Lee, Deming Chen, and Tri
+  Dao. Medusa: Simple LLM inference acceleration framework with multiple decoding heads. In
+  Forty-first International Conference on Machine Learning, 2024. URL https://openreview.
+  net/forum?id=PEpbUobfJv.
+
+
+                                                                                                                10
+Published as a conference paper at ICLR 2026
+
+
+
+
+Konstantina Christakopoulou, Shibl Mourad, and Maja Mataric. Agents thinking fast and slow: A
+  talker-reasoner architecture. In NeurIPS 2024 Workshop on Open-World Agents.
+Morad Elfleet and Mathieu Chollet. Investigating the impact of multimodal feedback on user-
+ perceived latency and immersion with llm-powered embodied conversational agents in virtual
+ reality. In Proceedings of the 24th ACM International Conference on Intelligent Virtual Agents, pp.
+ 1–9, 2024.
+Jonathan St BT Evans. In two minds: dual-process accounts of reasoning. Trends in cognitive
+  sciences, 7(10):454–459, 2003.
+Yingqiang Ge, Wenyue Hua, Kai Mei, Juntao Tan, Shuyuan Xu, Zelong Li, Yongfeng Zhang, et al.
+  Openagi: When llm meets domain experts. Advances in Neural Information Processing Systems,
+  36, 2024.
+Lujun Gui, Bin Xiao, Lei Su, and Weipeng Chen. Boosting lossless speculative decoding via feature
+  sampling and partial alignment distillation. arXiv preprint arXiv:2408.15562, 2024.
+Wenyue Hua and Yongfeng Zhang. System 1+ system 2= better world: Neural-symbolic chain of
+ logic reasoning. In Findings of the Association for Computational Linguistics: EMNLP 2022, pp.
+ 601–612, 2022.
+Wenyue Hua, Mengting Wan, JAGANNATH SHASHANK SUBRAMANYA SAI VADREVU, Ryan
+ Nadel, Yongfeng Zhang, and Chi Wang. Interactive speculative planning: Enhance agent efficiency
+ through co-design of system and user interface. In The Thirteenth International Conference on
+ Learning Representations.
+Aaron Jaech, Adam Kalai, Adam Lerer, Adam Richardson, Ahmed El-Kishky, Aiden Low, Alec
+  Helyar, Aleksander Madry, Alex Beutel, Alex Carney, et al. Openai o1 system card. arXiv preprint
+  arXiv:2412.16720, 2024.
+Peter Kiefer, Ioannis Giannopoulos, Vasileios Athanasios Anagnostopoulos, Johannes Schöning, and
+  Martin Raubal. Controllability matters: The user experience of adaptive maps. GeoInformatica,
+  21:619–641, 2017.
+Paul Kocher, Jann Horn, Anders Fogh, Daniel Genkin, Daniel Gruss, Werner Haas, Mike Hamburg,
+  Moritz Lipp, Stefan Mangard, Thomas Prescher, et al. Spectre attacks: Exploiting speculative
+  execution. Communications of the ACM, 63(7):93–101, 2020.
+Ilya Kostrikov, Ashvin Nair, and Sergey Levine. Offline reinforcement learning with implicit
+   q-learning. In International Conference on Learning Representations, 2022.
+Yaniv Leviathan, Matan Kalman, and Yossi Matias. Fast inference from transformers via speculative
+  decoding. In International Conference on Machine Learning, pp. 19274–19286. PMLR, 2023.
+Yaoru Li, Shunyu Liu, Tongya Zheng, and Mingli Song. Parallelized planning-acting for efficient
+  llm-based multi-agent systems. arXiv preprint arXiv:2503.03505, 2025.
+Yuhui Li, Fangyun Wei, Chao Zhang, and Hongyang Zhang. EAGLE: Speculative sampling requires
+  rethinking feature uncertainty. In Forty-first International Conference on Machine Learning, 2024a.
+  URL https://openreview.net/forum?id=1NdN7eXyb4.
+Yuhui Li, Fangyun Wei, Chao Zhang, and Hongyang Zhang. Eagle-2: Faster inference of language
+  models with dynamic draft trees. In Proceedings of the 2024 conference on empirical methods in
+  natural language processing, pp. 7421–7432, 2024b.
+Bill Yuchen Lin, Yicheng Fu, Karina Yang, Faeze Brahman, Shiyu Huang, Chandra Bhagavatula,
+  Prithviraj Ammanabrolu, Yejin Choi, and Xiang Ren. Swiftsage: A generative agent with fast and
+  slow thinking for complex interactive tasks. In Thirty-seventh Conference on Neural Information
+  Processing Systems.
+Jijia Liu, Chao Yu, Jiaxuan Gao, Yuqing Xie, Qingmin Liao, Yi Wu, and Yu Wang. Llm-powered
+   hierarchical language agent for real-time human-ai coordination. In Proceedings of the 23rd
+   International Conference on Autonomous Agents and Multiagent Systems, pp. 1219–1228, 2024a.
+
+
+                                                11
+Published as a conference paper at ICLR 2026
+
+
+
+
+Tianyu Liu, Yun Li, Qitan Lv, Kai Liu, Jianchen Zhu, Winston Hu, and Xiao Sun. Pearl: Parallel
+  speculative decoding with adaptive draft length. In The Thirteenth International Conference on
+  Learning Representations, 2025.
+Xiaoxuan Liu, Lanxiang Hu, Peter Bailis, Alvin Cheung, Zhijie Deng, Ion Stoica, and Hao Zhang.
+  Online speculative decoding. In Forty-first International Conference on Machine Learning, 2024b.
+  URL https://openreview.net/forum?id=BPQHXwVNvl.
+Jonathan Mamou, Oren Pereg, Daniel Korat, Moshe Berchansky, Nadav Timor, Moshe Wasserblat,
+  and Roy Schwartz. Accelerating speculative decoding using dynamic speculation length. CoRR,
+  2024.
+Horia Alexandru Modran, Ioana Corina Bogdan, Doru Ursut, iu, Cornel Samoilă, and Paul Livius
+  Modran. Llm intelligent agent tutoring in higher education courses using a rag approach. In
+ International Conference on Interactive Collaborative Learning, pp. 589–599. Springer, 2024.
+Siru Ouyang, Shuohang Wang, Minhao Jiang, Ming Zhong, Donghan Yu, Jiawei Han, and Yelong
+  Shen. Temperature-centric investigation of speculative decoding with knowledge distillation. In
+  Findings of the Association for Computational Linguistics: EMNLP 2024, pp. 13125–13137, 2024.
+Jiayi Pan, Xiuyu Li, Long Lian, Charlie Victor Snell, Yifei Zhou, Adam Yala, Trevor Darrell, Kurt
+   Keutzer, and Alane Suhr. Learning adaptive parallel reasoning with language models. In Second
+   Conference on Language Modeling, 2025. URL https://openreview.net/forum?id=
+   YgwQ7sXPXU.
+Ludovica Piro, Tommaso Bianchi, Luca Alessandrelli, Andrea Chizzola, Daniela Casiraghi, Susanna
+  Sancassani, and Nicola Gatti. Mylearningtalk: An llm-based intelligent tutoring system. In
+  International Conference on Web Engineering, pp. 428–431. Springer, 2024.
+Swarnadeep Saha, Archiki Prasad, Justin Chen, Peter Hase, Elias Stengel-Eskin, and Mohit Bansal.
+  System 1.x: Learning to balance fast and slow planning with language models. In The Thirteenth
+  International Conference on Learning Representations, 2025. URL https://openreview.
+  net/forum?id=zd0iX5xBhA.
+Yongliang Shen, Kaitao Song, Xu Tan, Dongsheng Li, Weiming Lu, and Yueting Zhuang. Hugginggpt:
+  Solving ai tasks with chatgpt and its friends in hugging face. Advances in Neural Information
+  Processing Systems, 36, 2024.
+Richard S Sutton and Andrew G Barto. Reinforcement Learning: An Introduction. MIT Press, second
+  edition, 2018.
+Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi, Quoc V Le, Denny
+  Zhou, et al. Chain-of-thought prompting elicits reasoning in large language models. Advances in
+  neural information processing systems, 35:24824–24837, 2022.
+Qingyun Wu, Gagan Bansal, Jieyu Zhang, Yiran Wu, Beibin Li, Erkang Zhu, Li Jiang, Xiaoyun
+  Zhang, Shaokun Zhang, Jiale Liu, Ahmed Hassan Awadallah, Ryen W White, Doug Burger, and
+  Chi Wang. Autogen: Enabling next-gen LLM applications via multi-agent conversation. In ICLR
+  2024 Workshop on Large Language Model (LLM) Agents, 2024. URL https://openreview.
+  net/forum?id=uAjxFFing2.
+Yuan Xiao, Yinqian Zhang, and Radu Teodorescu. Speechminer: A framework for investigating
+  and measuring speculative execution vulnerabilities. In Network and Distributed System Security
+  Symposium, 2020.
+Jian Xie, Kai Zhang, Jiangjie Chen, Tinghui Zhu, Renze Lou, Yuandong Tian, Yanghua Xiao, and
+   Yu Su. Travelplanner: A benchmark for real-world planning with language agents. In Forty-first
+   International Conference on Machine Learning, 2024. URL https://openreview.net/
+   forum?id=l5XQzNkAOe.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik R Narasimhan, and Yuan
+  Cao. React: Synergizing reasoning and acting in language models. In The Eleventh International
+  Conference on Learning Representations, 2023. URL https://openreview.net/forum?
+  id=WE_vluYUL-X.
+
+
+                                               12
+Published as a conference paper at ICLR 2026
+
+
+
+
+Chen Zhang, Zhuorui Liu, and Dawei Song. Beyond the speculative game: A survey of speculative
+  execution in large language models. arXiv preprint arXiv:2404.14897, 2024a.
+Jieyu Zhang, Ranjay Krishna, Ahmed Hassan Awadallah, and Chi Wang. Ecoassistant: Using LLM
+   assistants more affordably and accurately. In ICLR 2024 Workshop on Large Language Model
+   (LLM) Agents, 2024b. URL https://openreview.net/forum?id=JCpHCecgqf.
+Shaokun Zhang, Jieyu Zhang, Dujian Ding, Jiale Liu, Mirian Del Carmen Hipolito Garcia, Ankur
+  Mallick, Daniel Madrigal, Menglin Xia, Victor Rühle, Qingyun Wu, et al. Ecoact: Economic
+  agent determines when to register what action. In Workshop on Reasoning and Planning for Large
+  Language Models.
+Yongchao Zhou, Kaifeng Lyu, Ankit Singh Rawat, Aditya Krishna Menon, Afshin Rostamizadeh, San-
+  jiv Kumar, Jean-François Kagy, and Rishabh Agarwal. Distillspec: Improving speculative decoding
+  via knowledge distillation. In The Twelfth International Conference on Learning Representations,
+  2024. URL https://openreview.net/forum?id=rsY6J3ZaTF.
+
+
+
+
+                                               13
+Published as a conference paper at ICLR 2026
+
+
+
+
+A     A PPENDIX
+A.1    LLM U SAGE
+
+Large Language Models were used in this work solely for grammatical correction and language
+editing purposes.
+
+A.2    E VALUATION M ETRICS
+
+1. Time Decrease (∆T) Quantifies the relative latency reduction when using speculative planning.
+Specifically, for each task, we calculate the total time taken to complete the task under SP (T SP ) and
+sequential planning (T seq ). The percentage time saving is then calculated as:
+                                                N 
+                                                          T SP
+                                                               
+                                            1 X
+                                ∆Time =               1 − iseq × 100%
+                                           N i=1          Ti
+
+where N is the total number of tasks. Positive values indicate time savings.
+
+2. Cost and Token Increase Token increase captures the redundant resources consumed by
+speculative planning as a result of incorrect speculation. While the primary goal of speculative
+planning is to reduce latency and enhance efficiency, it still incurs a minimum cost. Even with
+perfect accuracy in speculative planning (i.e., the approximation agent makes correct predictions
+for every step), the cost must at least include the baseline cost — the minimal overhead associated
+with sequential planning of both the target and approximation agents. Thus, we define the baseline
+for token increase as the sum of the planning costs for the target agent and approximation agent
+operating sequentially, which represents the least amount of resources required for completing the task
+with speculation. Any increase in token usage beyond this baseline reflects the additional overhead
+introduced by speculative failures, capturing the waste generated from incorrect predictions by the
+approximation agent.
+Since the cost per token can differ for prompt tokens and generation tokens, we separately evaluate
+these components and also provide a combined metric for total cost increase.
+Prompt Token Increase (∆P ) This measures the increase in prompt tokens due to redundant
+prompt usage in SP. Let pseq
+                          i = pi
+                                 target
+                                        + papprox
+                                           i      be the baseline prompt tokens (the sum of target and
+approximation prompts under sequential execution), and pSP     i be the prompt tokens used under SP
+(parallel execution). The prompt token increase is calculated as:
+                                              N 
+                                          1 X pSP
+                                                            
+                                                     i
+                               ∆P =                     − 1 × 100%                                  (3)
+                                         N i=1 pseq  i
+
+
+Generation Token Increase (∆G) This metric captures the increase in generation tokens caused by
+incorrect speculation. Let giseq = gitarget + giapprox represent the baseline generation tokens (the sum of
+target and approximation generations under sequential execution), and giSP the generation tokens used
+under SP. The generation token increase is calculated as:
+                                                 N 
+                                             1 X giSP
+                                                                
+                                  ∆G =                      − 1    × 100%                               (4)
+                                            N i=1 giseq
+
+Total Cost Increase (∆Cost) This metric quantifies the relative increase in cost between speculative
+planning (SP) and sequential planning (seq) strategies. Specifically, we define the total cost increase
+as:
+                                      N 
+                                   1 X P CiSP + GCiSP
+                                                                 
+                       ∆Cost =                               − 1 × 100%                             (5)
+                                  N i=1 P Ciseq + GCiseq
+
+where P CiSP and P Ciseq represent the prompt costs of task i for SP and sequential strategies, and
+GCiSP and GCiseq represent the corresponding generation costs. These costs are computed as follows:
+
+
+                                                   14
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                P CiSP = apSP             SP
+                                           i · costap + tpi · costtp                                (6)
+
+
+                                P Ciseq = apseq            seq
+                                            i · costap + tpi · costtp                               (7)
+
+
+                                GCiSP = agiSP · costag + tgiSP · costtg                             (8)
+
+
+                                GCiseq = agiseq · costag + tgiseq · costtg                          (9)
+
+Here, apSP         SP
+         i and tpi represent     the number of prompt tokens for the approximation and target in the
+SP strategy at task i, and apseq       seq
+                             i and tpi represent the number of prompt tokens for the approximation
+and target in the sequential planning at task i. Similarly, agiSP , tgiSP , agiseq and tgiseq represent
+the corresponding number of generation tokens. For cost, costap and costtp are the costs for the
+approximation and target API for prompt tokens, while costag and costtg are the corresponding costs
+for generation tokens.
+By computing the total cost increase, we can quantify the trade-off between speculative planning and
+sequential planning in terms of the associated computational costs, helping to assess the efficiency of
+the proposed approach.
+
+3. Absolute Time Ratio (T(×)) This metric quantifies the ratio of the absolute time in the current
+configuration compared to the baseline configuration (fix k = 2), as it represents the minimal
+non-trivial setting that offers meaningful acceleration with minimal resource cost. It is calculated as:
+                                                      T current
+                                           T(×) =
+                                                       T k=2
+4. Absolute Cost and Token Ratio This metric measures the ratio of the absolute token usage and
+cost in the current configuration compared to the baseline configuration (fix k = 2).
+Absolute Prompt Token Ratio (P(×))
+                                                      pcurrent
+                                                       i
+                                            P(×) =
+                                                       pk=2
+                                                         i
+
+Absolute Generation Token Ratio (G(×))
+                                                        gicurrent
+                                            G(×) =
+                                                         gik=2
+
+Absolute Cost Ratio (Cost(×))
+                                                         C current
+                                          Cost(×) =
+                                                          C k=2
+
+5. Concurrency Dynamics Evaluating the concurrency behavior of speculative planning (SP)
+is essential for understanding its real-world deployability. Modern systems often impose limits
+on simultaneous API requests due to infrastructure constraints or cost-efficiency considerations.
+Excessive concurrency can lead to API throttling, degraded performance, or instability, making it
+critical to monitor and control parallel request patterns. To quantify this behavior, we introduce two
+metrics.
+Average Max Concurrent API Calls (M C) For each task i, M Ci denotes the peak number of
+overlapping API requests during speculative execution. M C is calculated as:
+                                                        N
+                                                  1 X
+                                         MC =           M Ci                                       (10)
+                                                  N i=1
+where N is the number of tasks. This metric reflects how aggressively a system exploits parallelism
+and whether it respects concurrency constraints under varying speculative policies.
+
+
+                                                   15
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 3: Performance Comparison of Dynamic k vs. Fixed k Speculative Planning on OpenAGI
+benchmark with GPT backbone.
+
+                               Direct-ReACT (Setting 1)                                CoT-MAD (Setting 2)
+ Mode
+                   ∆T (%)   ∆P (%)   ∆G (%)    ∆Cost (%)   MC      K     ∆T (%)   ∆P (%)   ∆G (%)    ∆Cost (%)   MC      K
+ Fix (k=2)          18.00    39.47     20.71       33.94   3.00   2.00    22.35    31.57     27.78       29.81   3.00   2.00
+ Fix (k=4)          25.06   114.94     47.88       94.89   4.95   4.00    35.62    83.78     74.46       79.38   4.97   4.00
+ Fix (k=6)          25.88   212.93     90.41      176.25   6.32   6.00    37.21   145.42    122.01      134.38   6.44   6.00
+ Dyn. (τ =0.5)      15.68    16.40      8.23       14.04   4.33   1.78    23.12    21.20     17.83       19.63   4.44   2.10
+ Dyn. (τ =0.8)      19.43    30.98     17.05       26.96   4.41   2.33    30.09    33.51     29.41       31.61   4.73   2.67
+ Dyn. (τ =0.9)      20.94    39.83     19.60       34.00   4.56   2.47    32.86    43.35     38.18       40.95   5.22   3.03
+ Dyn. (τ =0.95)     22.31    51.36     27.00       44.22   4.75   2.88    34.24    62.51     56.14       59.53   5.64   3.58
+ Dyn. (τ =0.99)     24.85    79.74     42.36       68.71   5.24   3.59    36.86    82.76     73.14       78.26   5.87   4.06
+ Dyn. (offset=1)    23.47    49.84     26.86       43.14   4.86   2.75    31.62    41.65     36.50       39.26   4.95   2.80
+ Dyn. (offset=2)    25.26    82.55     37.88       69.36   5.13   3.47    37.09    66.52     58.98       62.99   5.60   3.99
+
+
+Table 4: Performance Comparison of Dynamic k vs. Fixed k Speculative Planning on OpenAGI
+benchmark with DeepSeek backbone.
+
+                               Direct-ReACT (Setting 3)                                CoT-MAD (Setting 4)
+ Mode
+                   ∆T (%)   ∆P (%)   ∆G (%)    ∆Cost (%)   MC      K     ∆T (%)   ∆P (%)   ∆G (%)    ∆Cost (%)   MC      K
+ Fix (k=2)          19.68    34.25     28.23       30.69   3.00   2.00    24.91    36.17     30.19       32.98   3.00   2.00
+ Fix (k=4)          29.19   109.41     90.92       95.15   4.92   4.00    34.22    99.61     86.99       90.01   4.94   4.00
+ Fix (k=6)          30.34   171.35    134.69      142.50   6.33   6.00    36.25   144.87    128.64      128.71   6.59   6.00
+ Dyn. (τ =0.5)      16.88    20.54     17.16       18.74   3.89   1.69    20.03    21.90     17.58       19.99   3.78   1.54
+ Dyn. (τ =0.8)      21.33    32.28     27.51       29.28   4.20   2.08    27.48    41.30     35.03       37.84   4.57   2.31
+ Dyn. (τ =0.9)      23.84    47.71     40.77       42.58   4.45   2.58    30.32    52.66     45.25       48.14   4.69   2.65
+ Dyn. (τ =0.95)     26.25    52.32     48.18       48.13   4.78   2.83    32.87    60.91     53.43       55.88   5.12   3.12
+ Dyn. (τ =0.99)     28.70    87.02     75.24       75.92   5.46   3.85    33.93    84.59     74.42       77.30   5.29   3.75
+ Dyn. (offset=1)    25.07    46.30     40.92       42.40   4.39   2.58    31.79    49.08     42.90       45.41   4.48   2.80
+ Dyn. (offset=2)    29.58    78.31     68.64       69.90   4.99   3.53    34.24    76.23     66.90       69.92   5.38   3.85
+
+
+
+
+Average Speculative Step (K) In addition to peak concurrency (M C), which captures brief spikes
+of load, we aim to characterize the average concurrency of the planning process over the planning
+process, as it correlates with sustained system pressure. However, the instantaneous concurrency
+varies continuously over time. Precisely computing the time-averaged number of concurrent API
+calls would require fine-grained logs of every call’s start and end time, which is often impractical. To
+address this, we use the average speculative step K as a proxy for the true average concurrency. Let
+M be the total number of planning episodes, and ki be the speculative steps used in episode i. We
+define
+                                                       M
+                                                  1 X
+                                           K=              ki .                                     (11)
+                                                 M i=1
+Because each target-agent computation is relatively long-running, the ki speculative calls in episode i
+tend to overlap in time. In practice, this means the average concurrency during episode i is effectively
+ki . Averaging these values over all episodes therefore yields a meaningful estimate of the sustained
+concurrency.
+
+A.3     ACTUAL P ERFORMANCE
+
+Figure 7 visualizes how different speculative planning configurations in Setting 1 of the OpenAGI
+benchmark impact prompt token increase, generation token increase, and the corresponding reduction
+in execution time.
+On OpenAGI benchmark: In setting 1, Dyn. (offset = 2) achieves a time reduction comparable to the
+fastest fixed configuration (Fix (k = 6)), while reducing redundant cost by 60.65%. Under Setting
+2, Dyn. (τ = 0.5) achieves a 23.12% latency reduction while incurring only 19.63% unnecessary
+cost—saving 34.15% redundant cost compared to the most cost-efficient fixed configuration (Fix, k =
+2), and delivering better speed. The Dyn. (offset = 2) configuration matches the time savings of the
+fastest fixed strategy (Fix, k = 6), while reducing redundant cost by 53.13%. Under setting 3, Dyn.
+(offset = 2) delivers time savings comparable to the fastest fixed configuration (Fix, k = 6), while
+reducing redundant cost by 50.95%. Under setting 4, Dyn. (offset = 2) achieves a 97.21% latency
+
+
+                                                            16
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 5: Performance Comparison of Dynamic k vs. Fixed k Speculative Planning on Travel
+Planner benchmark with GPT backbone.
+
+                               Direct-ReACT (Setting 1)                                CoT-MAD (Setting 2)
+ Mode
+                   ∆T (%)   ∆P (%)   ∆G (%)    ∆Cost (%)   MC      K     ∆T (%)   ∆P (%)   ∆G (%)   ∆Cost (%)   MC      K
+ Fix (k=2)          15.36    64.52     26.86       61.91   3.00   2.00    10.97    55.46    24.91       54.77   3.00   2.00
+ Fix (k=4)          23.48   215.76     73.93      205.98   5.00   4.00    14.53   130.46    51.66      128.93   4.62   4.00
+ Fix (k=6)          24.27   364.01    109.91      346.71   6.99   6.00    12.75   159.45    55.37      157.74   5.37   6.00
+ Dyn. (τ =0.5)      11.47    31.96     15.28       30.74   4.28   1.46     5.61    27.46     8.24       27.02   4.09   1.30
+ Dyn. (τ =0.8)      16.52    54.22     21.96       51.83   4.60   1.88     5.65    35.10    12.49       34.57   4.00   1.42
+ Dyn. (τ =0.9)      19.71    72.84     29.59       69.56   4.96   2.21     9.07    55.08    22.06       54.26   4.03   1.79
+ Dyn. (τ =0.95)     21.04    95.01     37.10       90.72   5.19   2.55    12.74    57.54    22.35       56.65   4.00   2.10
+ Dyn. (τ =0.99)     22.39   137.90     50.41      132.21   5.32   3.10    14.54    93.63    41.01       92.49   4.58   2.94
+ Dyn. (offset=1)    13.55    54.95     22.22       52.13   4.31   2.30    11.86    62.65    26.30       61.96   4.08   2.16
+ Dyn. (offset=2)    16.20    89.08     30.84       84.24   4.91   3.22    12.75   105.28    43.65      104.16   4.33   2.98
+
+
+
+reduction relative to the fastest fixed baseline (Fix k = 6), while concurrently reducing redundant cost
+by approximately 45.68%.
+On Travel Planner benchmark: In setting 1, Dyn. (τ = 0.8) achieves slightly faster time reduction
+than Fix (k = 2), while reducing redundant cost by 16.28%. Under setting 2, Dyn. (τ = 0.99)
+achieves similar latency compared to both Fix (k = 4) and Fix (k = 2), while separately reducing
+redundant cost by 28.26% and 41.37% respectively.
+Experiment results also demonstrate that DSP achieves significantly more efficient concurrency
+utilization compared to fixed k baselines. DSP achieves 40% lower sustained system pressure(K) in
+its fastest configurations (Dyn. (τ = 0.99), Dyn. (offset = 2)), compared to the fastest fixed-k setting
+(Fix (k = 6)), while maintaining comparable latency reduction. This demonstrates that dynamic
+policies can minimize persistent system load without sacrificing acceleration performance. All
+dynamic variants maintain M C below 6, outperforming the fastest Fix (k = 6) configuration.
+
+A.4     B IASED k P REDICTION v.s. k WITH B IASED O FFSET
+
+Tunable trade-off control The τ hyperparameter provides fine-grained control over the latency-
+cost trade-off by enabling three operational modes, defining a smooth continuum of operating points,
+forming a Pareto frontier between latency and token cost. This flexibility allows practitioners to adjust
+system behavior dynamically to meet varying operational requirements and economic constraints.
+   • High-Performance Mode (τ = 0.99, τ = 0.95): It provides over 90% of the time savings
+     compared to fastest setting (even exceeding its performance) while saving 30% total cost.
+   • Balanced Mode (τ = 0.9, τ = 0.8): It achieves over 80% of latency reduction, while on
+     average halves total cost compared to the fastest setting.
+   • Economy Mode (τ = 0.5): It maintains non-trivial acceleration while reducing cost overhead
+     compared to the most cost-efficient fixed setting.
+All three modes are supported within a unified DSP framework by simply tuning τ , without altering
+the algorithm. This tunability allows DSP to meet different application requirements. In DSP, τ
+provides a smooth continuum of operating points, effectively generating a Pareto curve of latency vs.
+token cost from which one can choose according to preferences. As an interpretable hyperparameter,
+τ offers clear deployment guidance: higher values promote larger k predictions, while lower values
+encourage conservative steps, as detailed in Section 4.3. As shown in Table 3, Table 4, and Table 5,
+the average speculation step K increases with τ , confirming its practical and theoretical role in
+governing speculative planning behavior.
+
+Biased k Prediction v.s. k with Biased Offset We examines two distinct approaches for control-
+ling k: training-time bias adjustment through expectile regression and inference-time direct offset
+application. Both methods enable practitioners to navigate the latency-cost tradeoff, though with
+different optimization characteristics.
+Applying a fixed positive offset to the unbiased predicted value of k offers a computationally efficient
+and conceptually straightforward approach to balancing acceleration and cost efficiency. In OpenAGI
+benchmark, DSP(offset=1) achieves a latency reduction comparable to DSP(τ = 0.95). Similarly,
+
+
+                                                            17
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                  Table 6: Warm-up Phase Accuracy (First 13 Tasks).
+
+                                                                   (a) OpenAGI
+ Config                        Task 1   Task 2   Task 3   Task 4   Task 5   Task 6     Task 7   Task 8   Task 9   Task 10   Task 11   Task 12   Task 13
+ Direct-ReAct (GPT-4.1-mini)     0      0.42     0.67     0.67       1          0.75    0.6       1       1         1         0.8      0.5       0.83
+ Direct-ReAct (DeepSeek)         0        0        0        0         0         0.33   0.67       0      0.5       0.33      0.67      0.5       0.67
+ CoT-MAD (GPT-4.1-mini)          0        0       0.5      0.5      0.67        0.25   0.38     0.75     0.5       0.8       0.57      0.6        0.8
+ CoT-MAD (DeepSeek)              0        0        0        0         0           0      0        0      0.33      0.33      0.25      0.33        1
+
+
+                                                              (b) TravelPlanner
+ Config                        Task 1   Task 2   Task 3   Task 4   Task 5   Task 6     Task 7   Task 8   Task 9   Task 10   Task 11   Task 12   Task 13
+ Direct-ReAct (GPT-4.1-mini)     0        0       0.4     0.38      0.44        0.88     1      0.57     0.75      0.62      0.67      0.57      0.86
+ CoT-MAD (GPT-4.1-mini)          0        0      0.62       1       0.29          1    0.43     0.83     0.57      0.71      0.71        1       0.57
+
+
+
+
+DSP(offset=2) achieved 97% acceleration by the optimal fixed-k setting where k = 6, while saving
+up to 28% cost. These results demonstrate that simple post-prediction adjustment yields robust
+performance improvements across both latency and cost metrics.
+However, the principal advantage of biased-k prediction implemented through training-time expectile
+regression lies in its capacity for more granular control over the efficiency-cost continuum. Ex-
+perimental results indicate that moderate training parameters (τ ∈ 0.8, 0.9) delivers acceleration
+profiles that cannot be precisely matched by integer offset adjustments. These intermediate settings
+enable more nuanced optimization configurations that achieve reasonable latency reduction with
+substantially lower operational costs than their offset-based counterparts (offset ∈ +1, +2).
+The choice between these approaches ultimately depends on the specific operational requirements
+and constraints. Training-time bias adjustment provides finer-grained control and potentially better
+optimization at intermediate points on the efficiency-cost spectrum, particularly valuable for applica-
+tions with precise performance requirements. Conversely, inference-time offset application offers
+implementation simplicity, immediate adjustability, and strong performance at discrete operating
+points, making it suitable for deployments where straightforward configuration and rapid adaptation
+are prioritized.
+
+A.5       O NLINE WARMUP
+
+In our experiment, we begin with a randomly initialized DistilBERT model at the initial stage of every
+setting and its predictions are naturally zero at the start. This results in the entire pipeline executing
+the target agent in a sequential manner during warm-up tasks without any additional cost increase. To
+expedite the reduction of warmup time, we start collecting training episodes online as the pipeline
+runs. Once enough episodes are gathered to meet the predefined batch size, the model undergoes its
+first training update.
+Our analysis across different settings reveals that the warmup duration varies depending on the API
+backbone. As shown in Table 6, when using GPT-4.1-mini, it typically requires around 3–5 tasks
+to warm up, as GPT-4.1-mini tends to generate longer sequences to complete each task. It enables
+faster collection of a sufficient number of training episodes. In contrast, when using DeepSeek-series
+models, the warmup phase is slower, requiring approximately 8–10 tasks to collect enough training
+data. This discrepancy highlights the differences in the response times of different APIs and the
+resulting impact on the warmup efficiency.
+
+A.6       P REDICTOR ACCURACY OVER O NLINE T RAINING
+
+To assess the effectiveness and stability of our online learning procedure, we examine predictor
+accuracy on the OpenAGI benchmark across sequential task segments. Table 7 summarizes the mean
+and standard deviation of accuracy within non-overlapping 50-task windows, and Figure 5 visualizes
+the global trend with a smoothed trajectory.
+In the early stage (tasks 1–100), the predictor exhibits moderate accuracy and relatively high vari-
+ance, reflecting the initial adaptation to unseen task distributions. As training progresses, accuracy
+consistently improves across all settings, accompanied by a steady reduction in variance. By the later
+
+
+                                                                           18
+Published as a conference paper at ICLR 2026
+
+
+
+
+         Table 7: Predictor Accuracy per 50-Task Segment on the OpenAGI benchmark (Mean ± SD).
+
+    Task                          Direct-ReAct (GPT)                     Direct-ReAct (DeepSeek)                                   CoT-MAD (GPT)                  CoT-MAD (DeepSeek)
+    1–50                                  0.600±0.351                             0.465±0.317                                         0.641±0.342                       0.459±0.334
+    51–100                                0.477±0.363                             0.499±0.331                                         0.693±0.349                       0.501±0.346
+    101–150                               0.689±0.256                             0.701±0.352                                         0.675±0.285                       0.564±0.334
+    151–200                               0.693±0.189                             0.593±0.326                                         0.575±0.217                       0.570±0.329
+    201–250                               0.755±0.207                             0.657±0.280                                         0.621±0.198                       0.704±0.239
+    251–300                               0.724±0.169                             0.762±0.207                                         0.693±0.135                       0.674±0.237
+    301–312                               0.761±0.205                             0.707±0.201                                         0.760±0.130                       0.698±0.259
+
+
+
+                      1.00
+                             Predictor Accuracy Trend (Direct-ReAct with GPT)                                               Predictor Accuracy Trend (Direct-ReAct with DeepSeek)
+                                                                                                                          1.00
+ Predictor Accuracy
+
+
+
+
+                                                                                                     Predictor Accuracy
+                      0.75                                                                                                0.75
+                                First 0.50 @ 5                                                                                          First 0.50 @ 26
+                      0.50                                                                                                0.50
+
+                      0.25                                                                                                0.25
+                                                                        10-Task Moving Average                                                                          10-Task Moving Average
+                      0.00 0         50          100       150         200      250      300                              0.00 0          50      100       150        200      250      300
+                                                         Task Index                                                                                       Task Index
+                                (a) Direct-ReAct (GPT-4.1-mini)                                                                        (b) Direct-ReAct (DeepSeek)
+
+                      1.00
+                              Predictor Accuracy Trend (CoT-MAD with GPT)                                                 1.00
+                                                                                                                                 Predictor Accuracy Trend (CoT-MAD with DeepSeek)
+                                                                                                                                                                        10-Task Moving Average
+ Predictor Accuracy
+
+
+
+
+                                                                                                     Predictor Accuracy
+
+
+                      0.75                                                                                                0.75
+                                 First 0.50 @ 12                                                                                       First 0.50 @ 18
+                      0.50                                                                                                0.50
+
+                      0.25                                                                                                0.25
+                                                                        10-Task Moving Average
+                      0.00 0          50           100           150       200       250                                  0.00 0          50      100       150        200      250      300
+                                                         Task Index                                                                                       Task Index
+                                 (c) CoT-MAD (GPT-4.1-mini)                                                                             (d) CoT-MAD (DeepSeek)
+Figure 5: Predictor accuracy trends over online training across different settings. In all cases
+(Direct-ReAct and CoT-MAD with GPT-4.1-mini or DeepSeek), the predictor exhibits a clear upward
+trajectory in accuracy alongside decreasing variance, indicating improved generalization to unseen
+tasks and stable convergence without late-stage drift.
+
+
+segments (tasks 200–300), the predictor achieves substantially higher mean accuracy (0.70–0.76)
+while maintaining much lower variance, indicating convergence and stability.
+These results demonstrate that online updates reliably enhance the predictor’s generalization ability to
+unseen tasks. Importantly, we observe no evidence of performance drift or instability in later stages.
+Instead, the predictor becomes increasingly accurate and stable, ensuring dependable speculative
+planning across diverse benchmarks.
+
+A.7                          E VALUATION ON N ON -C ONTEXTUAL DYNAMIC H EURISTICS
+
+To further demonstrate the advantage of our Dynamic Speculative Planning (DSP), we implemented
+a non-contextual reward-driven black-box optimization heuristic using Bayesian Optimization (BO).
+Unlike DSP, this method does not exploit contextual state features, but instead attempts to learn a
+mapping from past speculative outcomes to effective k-values. Specifically, BO maintains a surrogate
+model (Random Forest Regressor) to predict the expected reward for different k-values based on past
+selection outcomes. The reward is defined as:
+                                                                                                      1
+                                                                                  R(k) =                        ,
+                                                                                                 |k − k ∗ | + 1
+where k ∗ denotes the ground-truth speculative depth. This formulation incentivizes the selection of k
+values closer to the true horizon. For the exploration–exploitation tradeoff, we adopted a lightweight
+ϵ-Greedy acquisition strategy (ϵ = 0.1), which maintains efficiency during online updates.
+
+
+                                                                                                  19
+Published as a conference paper at ICLR 2026
+
+
+
+
+      Table 8: Performance of Bayesian Optimization and DSP on OpenAGI (First 200 Tasks).
+
+              Direct-ReAct (GPT-4.1-mini)    Direct-ReAct (DeepSeek)       CoT-MAD (GPT-4.1-mini)
+  Method
+              Time   Prompt   Gen    Cost   Time   Prompt   Gen    Cost   Time   Prompt   Gen    Cost
+  Fixed-k
+  k=2         1.00    1.00    1.00   1.00   1.00    1.00    1.00   1.00   1.00    1.00    1.00   1.00
+  k=4         0.90    1.47    1.21   1.35   0.85    1.49    1.44   1.46   0.81    1.35    1.34   1.32
+  k=6         0.88    2.00    1.47   1.74   0.84    1.85    1.76   1.82   0.77    1.69    1.63   1.62
+  DSP
+  τ = 0.5     0.99    0.94    0.96   0.94   1.02    0.95    0.96   0.96   0.92    1.03    1.02   1.03
+  τ = 0.8     0.94    1.06    1.03   1.04   0.98    1.02    1.04   1.02   0.84    1.10    1.10   1.10
+  τ = 0.9     0.93    1.14    1.06   1.10   0.92    1.09    1.08   1.09   0.82    1.15    1.14   1.14
+  τ = 0.95    0.91    1.22    1.13   1.17   0.91    1.20    1.22   1.21   0.81    1.30    1.29   1.28
+  τ = 0.99    0.90    1.37    1.21   1.29   0.87    1.42    1.41   1.41   0.81    1.39    1.37   1.36
+  offset=1    0.91    1.15    1.08   1.11   0.93    1.12    1.14   1.13   0.84    1.15    1.13   1.13
+  offset=2    0.90    1.35    1.17   1.27   0.85    1.30    1.31   1.30   0.76    1.33    1.30   1.30
+  Heuristic
+  BO          1.03    0.98    0.98   0.97   1.09    0.98    0.94   0.95   1.10    1.03    0.95   1.00
+
+
+
+
+As shown in Table 8, in Direct-ReAct setting with GPT backbone, BO achieves performance
+comparable to the fixed k = 2 baseline, but fails to realize the dynamic acceleration potential of
+DSP. Compared to our DSP variant with τ = 0.5, BO yields a similar latency reduction yet incurs
+10% higher total cost. Conversely, when compared with DSP at τ = 0.8, BO matches token cost
+but delivers significantly less acceleration. Direct-ReAct setting with DeepSeek backbone and
+CoT-MAD setting with GPT backbone only contains first 250 tasks. In these two settings, BO
+consistently lags behind DSP variants as it delivers substantially worse acceleration.
+These results demonstrate that non-contextual methods like BO cannot effectively capture the nuanced
+state information from dual agents, which is critical for accurate speculation prediction. This
+limitation underscores the necessity of employing lightweight neural networks such as DistilBERT
+to encode contextual features and learn complex state-dependent patterns that simple black-box
+optimization approaches fail to exploit. DSP maintains a superior Pareto frontier, achieving a better
+balance between efficiency and resource usage through this context-aware prediction capability.
+
+
+
+A.8    S UPERVISED VS . R EINFORCEMENT L EARNING FOR S PECULATIVE S TEP P REDICTION
+
+We investigate two alternative formulations for speculative step prediction: supervised learning
+(SFT) and reinforcement learning (RL) with TD-based updates. While both are supported within our
+framework, we ultimately adopt the RL formulation for two key reasons.
+Theoretically, supervised learning arises as a special case of our framework. When λ = 1 and γ = 1,
+the TD target reduces to the rollout length Gt = k, thus TD-learning reduces to online supervised
+learning. Additionally, λ-returns provide a tunable bias–variance tradeoff between Monte Carlo
+and bootstrapped estimates, offering greater flexibility than pure regression. Overall, our learning
+framework is a more generalized framework.
+Emprically, training with fully supervised targets (i.e., λ = 1, γ = 1) produced overly conservative
+predictors. As shown in Table 9, while the Dyn. (SFT) model achieves similar or even lower token
+cost savings as our TD-trained variant (Dyn. (τ =0.5)), it consistently underperforms in terms of
+latency reduction. In most cases, the performance was even slower than a fixed k = 2 baseline,
+which is the minimal non-trivial setting. Additionally, the Dyn. (SFT) model achieves lower accuracy
+across all settings compared to Dyn. (τ =0.5) The experimental findings reveal the limitations of the
+supervised learning approach in this context. We attribute this to high variance in rollout-derived k
+labels and the averaging tendency of regression, which causes SFT models to underestimate k in
+uncertain regions.
+
+
+                                                   20
+Published as a conference paper at ICLR 2026
+
+
+
+
+      Table 9: Performance comparison of SFT vs. RL strategies on the OpenAGI benchmark.
+
+                                             Direct-ReAct                          CoT-MAD
+  Backbone         Mode
+                                   T(×)     P(×)    G(×)    Cost(×)     T(×)    P(×)    G(×)     Cost(×)
+                   Fix (k=2)        1.00    1.00     1.00       1.00     1.00    1.00    1.00        1.00
+  GPT-4.1-mini     Dyn. (τ =0.5)    1.01    0.87     0.91       0.88     0.98    0.95    0.95        0.95
+                   Dyn. (SFT)       1.05    0.86     0.91       0.88     1.02    0.96    0.96        0.96
+                   Fix (k=2)        1.00    1.00     1.00       1.00     1.00    1.00    1.00        1.00
+  DeepSeek         Dyn. (τ =0.5)    1.04    0.93     0.94       0.93     1.07    0.94    0.94        0.94
+                   Dyn. (SFT)       1.09    0.96     0.95       0.96     1.11    1.01    1.00        1.00
+
+
+
+A.9    DSP C OST B ROKEN -D OWN
+
+The cost breakdown data for Fix and Dynamic Speculative Planning across different asymmetry
+parameters τ and different offset is presented in Table.10. In both DSP settings, the cost structure
+maintains the same general pattern observed in fixed-k Speculative Planning, with the majority
+of tokens being consumed by target agent operations in input prompt; but τ parameter effectively
+controls the aggressiveness of speculation, showing clear patterns in cost reduction:
+At the most conservative setting where τ = 0.5, the DSP reduces the average redundant token
+consumption from +10,748.3 to +672.2 in setting 1 and from +20,424.0 to +8,508.7 redundant
+tokens in setting 2, respectively, comparing with the most conservative fixed-k setting where k = 2.
+This represents an around 71% reduction in redundant token consumption. At the most aggressive
+setting where τ = 0.99, the DSP also reduces the average total token consumption from +52,664.6 to
++14,452.6 in setting 1 and from +96,927.3 to +50,977.8 in setting 2, respectively, comparing with
+the most aggressive fixed-k setting where k = 6. This also represents an around 50% reduction
+in redundant token consumption. The graduated scaling of costs with the τ parameter provides
+practitioners with fine-grained control over the efficiency-cost balance, enabling precise system
+calibration that fixed-k approaches cannot match.
+
+
+A.10    L IMITATIONS
+
+While our Dynamic Speculative Planning framework demonstrates significant improvements in
+balancing acceleration and cost efficiency, several important limitations warrant acknowledgment and
+suggest directions for future research. First, our current implementation does not adaptively select or
+optimize the approximation agent itself. The speed, accuracy, and availability characteristics of this
+agent represent crucial factors in overall system performance. Different approximation agents may be
+better suited for specific tasks or planning stages, and dynamically selecting from a pool of candidate
+agents could further enhance both acceleration and cost-efficiency. Future work could explore meta-
+learning approaches that automatically select or even generate task-specific approximation agents
+based on observed performance patterns.
+Second, our current rejection criteria for verifying speculation steps remain relatively strict, potentially
+limiting achievable acceleration. Agent planning often admits multiple valid solution paths to
+accomplish the same task, yet our verification mechanism may incorrectly reject valid alternative
+approaches proposed by the approximation agent when they differ syntactically from the target agent’s
+preferred approach. This high false negative rate in the rejection criteria unnecessarily constrains
+parallelization opportunities. Future research could explore semantic verification mechanisms that
+recognize functionally equivalent actions despite surface-level differences, or could implement more
+sophisticated verification strategies that consider the downstream effects of actions rather than just
+their immediate representation.
+Finally, our evaluation focused primarily on two standard agent benchmarks; more extensive testing
+across diverse application domains would provide greater confidence in the generalizability of our
+findings.
+
+
+                                                    21
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 10: Speculative Planning cost broken-down on OpenAGI benchmark with GPT backbone.
+
+                                        (a) Direct-ReAct (Setting 1)
+
+  Plan                  Approx      Approx      Target       Target      Total       Total       Total
+  Type                  Prompt     Generation   Prompt     Generation   Prompt     Generation    Token
+  Normal Plan             6040.3       108.6     12715.6       1906.7    18755.9      2015.3     20771.2
+  Fix (k=2)              10759.8       165.7     18162.7       2431.2    28922.5      2596.9     31519.4
+  Fix (k=4)              19894.5       281.9     26610.1       2963.1    46504.6      3245.1     49749.7
+  Fix (k=6)              34124.0       369.2     35079.7       3862.9    69203.7      4232.1     73435.8
+  Dyn. (τ = 0.5)          6457.7       115.0     13022.8       1965.6    19480.5      2081.6     21443.4
+  Dyn. (τ = 0.8)          7454.8       130.9     14348.4       1994.6    21803.1      2125.5     23928.6
+  Dyn. (τ = 0.9)          8745.6       148.9     16062.6       2185.7    24808.2      2334.6     27142.8
+  Dyn. (τ = 0.95)         9226.2       154.7     16407.2       2176.9    25633.4      2331.6     27965.0
+  Dyn. (τ = 0.99)        12307.0       195.1     20140.0       2581.7    32447.0      2776.8     35223.8
+  Dyn. (offset = 1)       9576.3       163.9     17381.4       2293.0    26957.7      2456.9     29414.7
+  Dyn. (offset = 2)      12999.8       206.1     20254.3       2457.7    33254.1      2663.8     35917.9
+  Redundant Cost
+  ∆ Fix (k = 2)          +4719.5       +57.1     +5447.1       +524.5   +10166.6      +581.6    +10748.3
+  ∆ Fix (k = 4)         +13854.2      +173.3    +13894.4      +1056.5   +27748.7     +1229.8    +28978.5
+  ∆ Fix (k = 6)         +28083.7      +260.6    +22364.1      +1956.2   +50447.8     +2216.8    +52664.6
+  ∆ Dyn. (τ = 0.5)        +417.4        +6.4      +307.2        +58.9     +724.6       +66.3      +672.2
+  ∆ Dyn. (τ = 0.8)       +1414.5       +22.3     +1632.8        +87.9    +3047.2      +110.2     +3157.4
+  ∆ Dyn. (τ = 0.9)       +2705.3       +40.3     +3347.0       +279.0    +6052.3      +319.3     +6371.6
+  ∆ Dyn. (τ = 0.95)      +3185.9       +46.1     +3691.6       +270.2    +6877.5      +316.3     +7193.8
+  ∆ Dyn. (τ = 0.99)      +6266.7       +86.5     +7424.4       +675.0   +13691.1      +761.5    +14452.6
+  ∆ Dyn. (offset = 1)    +3536.0       +55.3     +4665.8       +386.3    +8201.8      +441.6     +8643.5
+  ∆ Dyn. (offset = 2)    +6959.5       +97.5     +7538.7       +551.0   +14498.2      +648.5    +15146.7
+
+                                         (b) CoT-MAD (Setting 2)
+
+  Plan                   Approx     Approx       Target      Target       Total      Total       Total
+  Type                   Prompt    Generation    Prompt    Generation    Prompt    Generation    Token
+  Normal Plan             5422.5       1701.3    35968.4       7332.8    41390.9       9034.0    50424.9
+  Fix (k=2)               8158.9       2435.4    50373.5       9881.1    58532.4      12316.5    70848.9
+  Fix (k=4)              13799.2       3884.8    70283.3      13253.9    84082.5      17138.7   101221.2
+  Fix (k=6)              26065.3       5466.1    97668.0      18152.8   123733.3      23618.9   147352.2
+  Dyn. (τ = 0.5)          6429.6       1946.9    42200.3       8356.7    48629.9      10303.7    58933.6
+  Dyn. (τ = 0.8)          7671.9       2330.3    48703.2       9577.7    56375.1      11908.0    68283.1
+  Dyn. (τ = 0.9)          8682.5       2590.9    52586.8      10255.2    61269.3      12846.1    74115.5
+  Dyn. (τ = 0.95)        10417.5       3043.1    58605.2      11353.2    69022.7      14396.4    83419.1
+  Dyn. (τ = 0.99)        13857.5       3848.7    70281.1      13415.5    84138.5      17264.2   101402.7
+  Dyn. (offset = 1)       8978.2       2699.9    54749.3      10715.0    63727.4      13414.9    77142.3
+  Dyn. (offset = 2)      11256.8       3276.3    61864.3      11828.1    73121.1      15104.4    88225.6
+  Redundant Cost
+  ∆ Fix (k = 2)          +2736.4      +734.1    +14405.1      +2548.3   +17141.5     +3282.4    +20424.0
+  ∆ Fix (k = 4)          +8376.7     +2183.5    +34314.9      +5921.2   +42691.6     +8104.7    +50796.3
+  ∆ Fix (k = 6)         +20642.8     +3764.9    +61699.6     +10820.0   +82342.4    +14584.9    +96927.3
+  ∆ Dyn. (τ = 0.5)       +1007.1      +245.6     +6231.9      +1023.9    +7239.0     +1269.7     +8508.7
+  ∆ Dyn. (τ = 0.8)       +2249.4      +629.0    +12734.8      +2244.9   +14984.2     +2874.0    +17858.2
+  ∆ Dyn. (τ = 0.9)       +3260.0      +889.6    +16618.4      +2922.4   +19878.4     +3812.1    +23690.6
+  ∆ Dyn. (τ = 0.95)      +4995.0     +1341.8    +22636.8      +4020.4   +27631.8     +5362.4    +32994.2
+  ∆ Dyn. (τ = 0.99)      +8435.0     +2147.4    +34312.7      +6082.7   +42747.6     +8230.2    +50977.8
+  ∆ Dyn. (offset = 1)    +3555.7      +998.6    +18780.9      +3382.2   +22336.5     +4380.9    +26717.4
+  ∆ Dyn. (offset = 2)    +5834.3     +1575.0    +25895.9      +4495.3   +31730.2     +6070.4    +37800.7
+
+
+
+Despite these limitations, our work represents a significant step toward making accelerated LLM-
+based agents more practical for real-world deployment by addressing the critical tension between
+latency reduction and cost efficiency while providing unprecedented user control over system behavior.
+
+
+                                                   22
+  Published as a conference paper at ICLR 2026
+
+
+
+
+   A.11                                  B ROADER I MPACT
+
+ Dynamic Speculative Planning contributes to the broader effort of making AI agents more practical
+ and accessible for real-time applications. By substantially reducing response latency while providing
+ fine-grained control over operational costs, our approach can help the deployment of LLM-based
+ agents in time-sensitive contexts. For examples: educational applications could benefit from more
+ responsive tutoring agents that provide immediate feedback while managing computational expenses
+ within institutional constraints; healthcare systems might leverage faster diagnostic support agents
+ without compromising accuracy or incurring prohibitive costs; customer service platforms could
+ deploy assistants with response times approaching human conversation pace.
+
+   A.12                                  WALL C LOCK T IME A NALYSIS
+
+                            140             Fixed k                                                                                                                      70             Fixed k
+                                            Dynamic                                                                 k=6                                                                 Dynamic                                                                 k=6
+
+
+
+
+                                                                                                                                         Generation Token Increase (%)
+                            120                                                                                                                                          60
+Prompt Token Increase (%)
+
+
+
+
+                                            Dynamic offset                                                                                                                              Dynamic offset
+                            100                                                                                                                                          50
+
+                             80        Better Performance
+                                                                                          k=4                                                                            40        Better Performance                    =0.99        k=4
+                                                                             =0.99
+                             60                                                                               offset=2                                                   30                                                         =0.95
+                                                                                        =0.95                      offset=1                                                                                                                               offset=2
+                                                                                                                                                                                                                                                               offset=1
+                                                                            =0.9                                                                                         20                                             =0.9              =0.8
+                             40                                                             =0.8                                                                                        k=2
+                                            k=2                      =0.5                                                                                                                                        =0.5
+                             20                                                                                                                                          10
+
+                                       22          24         26            28             30                32           34                                                       22          24         26            28             30                32           34
+                                                             Time Decreased (%)                                                                                                                          Time Decreased (%)
+
+                            (a) Prompt Token Increase vs Time Decrease                                                                                (b) Generation Token Increase vs Time Decrease
+
+  Figure 6: Performance trade-off between acceleration and token increase between Fix-k, Dynamic-τ
+  and Dynamic-offset SP within first 50 tasks. (a) Prompt token and (b) Generation token increase vs.
+  latency reduction, both relative to a normal-plan baseline.
+
+
+                            140             Fixed k                                                                    k=6                                                              Fixed k                                                                    k=6
+                                            Dynamic                                                                                                                      60             Dynamic
+                                                                                                                                         Generation Token Increase (%)
+
+
+
+
+                            120
+Prompt Token Increase (%)
+
+
+
+
+                                            Dynamic offset                                                                                                                              Dynamic offset
+                                                                                                                                                                         50
+                            100
+                                  Better Performance                                     k=4                                                                             40 Better Performance                                       k=4
+                             80
+                                                                                                                                                                                                                                            =0.99
+                                                                                                                                                                         30
+                             60                                                          =0.9
+                                                                                                =0.99
+                                                                                                                  offset=2                                                                                                           =0.9                      offset=2
+                                                                                                                                                                                                                                                 =0.95
+                             40                                                  =0.8              =0.95 offset=1                                                        20                                                  =0.8                        offset=1
+
+                             20              k=2                                                                                                                         10              k=2
+                                                                     =0.5                                                                                                                                        =0.5
+                                  20         22         24      26          28           30             32        34           36                                             20         22         24      26          28           30             32        34           36
+                                                             Time Decreased (%)                                                                                                                          Time Decreased (%)
+
+                            (a) Prompt Token Increase vs Time Decrease                                                                                (b) Generation Token Increase vs Time Decrease
+
+  Figure 7: Performance trade-off between acceleration and token increase between Fix-k, Dynamic-τ
+  and Dynamic-offset SP within first 100 tasks. (a) Prompt token and (b) Generation token increase
+  vs. latency reduction, both relative to a normal-plan baseline.
+
+We provide a performance comparison between DSP and fixed-k baselines on the first 50 and first
+100 tasks.
+ Within the first 50 tasks, all DSP configurations except τ = 0.99 already reach the Pareto frontier, and
+ within the first 100 tasks, all DSP variants lie on the frontier.
+ These experiments results demonstrate that DSP quickly stabilizes near the optimal latency-cost
+ region, achieving Pareto-efficient behavior early in training without adding wall-clock cost.
+
+
+
+
+                                                                                                                                    23
+

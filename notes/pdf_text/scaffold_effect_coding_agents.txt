@@ -1,0 +1,879 @@
+The Scaffold Effect in Coding Agents:
+Harness Choice as a Hidden Variable in Coding-Agent Evaluation
+
+Naman Vats 1 Oleg Golev 1
+
+arXiv:2607.22585v1 [cs.AI] 8 Jun 2026
+
+Abstract
+
+ment. They rank entries by model name, with the surrounding agent harness either undisclosed, varied to maximize
+per-row score, or implicitly treated as a controlled constant.
+From a human-centered view of coding agents, this raises a
+pragmatic concern: a developer choosing an agent for daily
+work cares about cost per resolved task, time-to-completion,
+and how much oversight is needed to keep the agent productive. None of those are recovered from a model-only
+score.
+
+Public leaderboards for coding agents typically
+rank systems by model name and pass rate, while
+the surrounding harness—the scaffold that issues tools, manages context, and decides when
+to stop—is often under-specified. Model-tomodel comparison is valid when the harness is
+fixed; when it varies, performance and efficiency
+conflate model and scaffold effects. We evaluate Qwen 3.6 Plus and MiniMax M2.5 across
+three open-source harnesses (Goose, OpenCode,
+OpenHands-SDK) on a stratified 50-task subset
+of Terminal-Bench Pro. Harness choice induces
+up to a 40× difference in tokens per solved task,
+while paired within-model pass-rate differences
+remain 0–8 percentage points (95% paired-task
+bootstrap CIs include zero except for the largest
+gap). Failure fingerprints replicate across models
+(REASON for Goose, VERIFY/MAX TURNS
+for OpenHands-SDK, idle-loop/TIME for OpenCode), indicating harness-level biases that are
+largely model-independent. For human-centered
+coding-agent evaluation, model name alone is an
+incomplete comparison unit: harness–model pairs
+determine real-world cost, latency, and oversight
+burden—no-action turns are a per-task wait tax,
+not just a token tax. We therefore recommend
+selecting harness–model pairs by pass rate under
+token/latency budgets, and reporting token usage,
+latency, and full harness specifications alongside
+any model comparison. We release anonymized
+configs, raw trial logs, aggregated snapshots, and
+analysis scripts.
+
+The intuition that harness matters is not new. The
+Terminal-Bench 2.0 paper (Merrill et al., 2026) reports
+Claude Opus 4.5 at 52.1% with one harness and 57.8%
+with another, while consuming 256.9M versus 3.9M input
+tokens respectively, a 65× token difference for a 5.7-point
+accuracy gain. This paper systematizes that observation into
+a controlled study and asks: when the model is held fixed
+and only the harness varies, how large are the differences a
+deployer should expect, and what kinds of differences are
+they?
+Contributions.
+1. Across 300 trials (3 harnesses × 2 agentic coding models × 50 Terminal-Bench Pro tasks), we measure a
+40× gap in tokens per solved task; paired pass-rate differences stay within 0–8 pp (95% paired-task bootstrap
+CIs include zero for all but the largest pairwise gap).
+2. We show the harness-specific failure-mode fingerprint
+replicates across both models, identifying it as a scaffold property rather than a model property.
+3. We provide a mechanistic proxy linking no-action
+turns (turns in which the agent neither edits a file nor issues a new command) to the cost gap, and frame these
+as a per-task oversight tax that a human-in-the-loop
+user must absorb.
+
+1. Introduction
+Coding-agent leaderboards have become the dominant
+benchmark for tracking progress in AI software develop-
+
+4. We argue the unit of comparison for human-centered
+coding-agent evaluation should be the harness–model
+pair, not the model alone, and include anonymized
+configs and raw trial data as supplementary material.1
+
+1
+
+Sentient Labs. Correspondence to: Naman Vats, Oleg Golev
+<{naman, oleg}@sentient.xyz>.
+
+1
+
+Preliminary work. Under review at the 5th DL4C Workshop @
+ICML 2026.
+
+upp/
+
+1
+
+https://anonymous.4open.science/r/scaffold-effects-dl4c-s
+
+The Scaffold Effect in Coding Agents
+
+2. Related Work
+
+Table 1. Task distribution across 8 archetypes (n = 50).
+
+Coding-agent benchmarks. Terminal-Bench (Merrill
+et al., 2026) evaluates agents on realistic command-line
+tasks requiring compilation, environment setup, and iterative debugging. Terminal-Bench Pro (Wang et al., 2025a;
+Alibaba, 2026)2 extends this to 400 tasks across 8 domains with higher test coverage (∼28 tests per task). SWEbench (Jimenez et al., 2024) and successors note that scaffold choice affects scores but treat it as a confound to control
+rather than a phenomenon to study. Our 50-task subset of
+Terminal-Bench Pro covers 8 archetypes (BUG, BUILD,
+DATA, IMPL, ML, PUZZLE, SEC, SYS).
+
+Cat.
+BUG
+BUILD
+DATA
+IMPL
+ML
+PUZZLE
+SEC
+SYS
+
+Count
+8
+6
+7
+8
+8
+5
+6
+2
+
+Description
+Bug fix / debug
+Build / compile / env setup
+Data transformation / parsing
+Fresh implementation
+ML / model training / eval
+Puzzle / game solving
+Security / forensics / recovery
+System / service configuration
+
+3.2. Models
+Two recent strong agentic coding models, accessed through
+the OpenRouter API:
+
+Agent scaffolding and evaluation reliability. Wang et al.
+(2024) argue that agents are systems rather than models, but
+do not quantify the efficiency impact across harnesses on a
+fixed task set with a fixed model. The OpenHands platform
+paper (Wang et al., 2025b) introduces a composable SDK for
+production software-engineering agents. Goose (Agentic AI
+Foundation (originally Block, Inc.), 2026) (originally Block,
+Inc., now Agentic AI Foundation) and OpenCode (OpenCode Contributors, 2026) are widely deployed open-source
+coding agents. Harbor (Harbor Framework Team, 2026)
+provides a unified evaluation framework supporting these
+harnesses with a single task manifest, which we use as our
+execution infrastructure.
+
+• Qwen 3.6 Plus (Alibaba Cloud): hybrid linearattention MoE with always-on chain-of-thought;
+reported 61.6 on Terminal-Bench 2.0 versus
+Claude Opus 4.5 at 59.3 (Qwen Team, 2026).
+• MiniMax M2.5: 228.7B-parameter MoE, 10B active;
+reported 80.2% on SWE-bench Verified (MiniMax,
+2026).
+3.3. Harnesses
+Three open-source coding-agent harnesses with distinct scaffolding philosophies:
+
+Cost, oversight, and human-centered evaluation. Token efficiency has been studied for long-context benchmarks (Hsieh et al., 2024) but not systematically for agentic
+coding evaluation. The DL4C call for “Interaction-Aware
+Benchmarks” explicitly asks for metrics beyond task completion that capture interaction quality, oversight burden,
+and verifiability. Our study contributes a controlled per-task
+measurement of these properties: tokens, turns, idle time,
+and failure-mode mix.
+
+• Goose (Agentic AI Foundation (originally Block, Inc.),
+2026): heavyweight IDE agent with eager file-tree preinjection.
+• OpenCode (OpenCode Contributors, 2026): persistent tool-loop coding agent; no automatic context preloading.
+• OpenHands-SDK (Wang et al., 2025b): micro-agent
+architecture with sub-agent delegation, internal retry,
+and explicit verification steps.
+
+3. Experimental Setup
+3.1. Tasks
+We use Terminal-Bench Pro (Wang et al., 2025a; Alibaba,
+2026), selecting 50 tasks from the 200-task public set via
+stratified random sampling across 8 domain categories (Table 1). All tasks have deterministic evaluation via pytest
+suites. Tasks were first categorized by GPT-4o-mini classification of each task’s instruction.md; per-category
+counts follow the source-set distribution, and tasks within
+each category were drawn randomly.
+
+All three are natively supported by Harbor and were run
+with identical task manifests.
+3.4. Standardization Protocol
+Held constant: verbatim Terminal-Bench Pro instruction;
+native test suite; Daytona sandbox per task; 900-second
+wall-time cap per trial; OpenRouter as the model gateway. The system prompt template was held largely
+identical across the three harnesses: same operating
+principles, same non-negotiables, the same shared
+four-skill operational playbook (build-and-env,
+deep-debug,
+terminal-investigation,
+
+2
+
+We follow the dataset-requested citation listed on the TerminalBench Pro Hugging Face card (Wang et al., 2025a); the benchmark
+is introduced as a component of that broader paper. The benchmark
+artifact itself is released by Alibaba at https://github.com/alibaba/t
+erminal-bench-pro (Alibaba, 2026).
+
+2
+
+The Scaffold Effect in Coding Agents
+Table 2. Pass rates with 95% paired-task bootstrap CIs (B=10,000,
+n = 50 per cell).
+
+test-driven-solve), and the same task instruction. Only a short harness-specific “Using your tools”
+paragraph and turn/iteration vocabulary differ. Maximum
+turns: 40 for Goose and OpenHands-SDK (passed through
+agent kwargs); OpenCode does not expose a turn-budget
+flag through Harbor and is bounded only by the wall-time
+cap. We intentionally evaluate each harness as a deployable
+system under its native control surface; exposed budget
+controls are part of the scaffold being studied, not nuisance
+parameters to equalize. What was not standardized, and
+constitutes the phenomenon under study, is each harness’s
+native tool API, automatic context pre-loading, and internal
+retry/sub-agent logic.
+
+Harness
+Goose
+OpenCode
+OpenHands-SDK
+
+Qwen 3.6 Plus
+
+MiniMax M2.5
+
+48.0% [34.0, 62.0]
+50.0% [36.0, 64.0]
+50.0% [36.0, 64.0]
+
+38.0% [24.0, 52.0]
+46.0% [32.0, 60.0]
+46.0% [32.0, 60.0]
+
+Task selection. The 50 tasks were drawn from the 200task public set before any harness or model was run; no
+task was removed after results were observed. Categorization used GPT-4o-mini classification of each task’s
+instruction.md. The full categorization output and
+the 50 task IDs are included as supplementary material.
+
+3.5. Metrics
+For each trial we collect: solved (bool), turns used,
+tokens total, avg no action turns (turns where
+no file was modified and no new shell command was
+issued; we treat this as a proxy for oversight burden,
+since a reasoning-only turn could in principle still be useful), hit turn budget count, wall seconds, and
+a post-hoc failure category from a 6-class taxonomy
+(REASON, VERIFY, TIME, MAX TURNS, HANG, ERROR; classification rule in Appendix A). Bootstrap uncertainty is reported as 95% paired-task bootstrap intervals
+(B = 10,000) for both pass rate and tokens per solved task.
+
+4. Results
+4.1. Pass Rate
+Table 2 reports per-cell pass rates with 95% paired-task
+bootstrap CIs. Within a model, the harness range is 2–8 pp;
+across models within a harness it is 4–10 pp. The pairwise
+differences with their CIs are: at most −8.0 pp (Goose vs.
+OpenCode on MiniMax, 95% CI [−18.0, 0.0]), −2.0 pp
+(Goose vs. OpenCode on Qwen, [−12.0, +8.0]), and 0.0 pp
+between OpenCode and OpenHands-SDK on either model.
+At n = 50, most pairwise pass-rate differences are not
+statistically distinguishable from zero.
+
+Token accounting. Tokens come from a layered fallback
+in our analysis pipeline. For OpenCode and OpenHandsSDK we use the harness-emitted ATIF total of prompt +
+completion + cached tokens (input/output split available).
+For Goose we use the harness’s total-only field (Goose
+does not expose a per-direction split through Harbor’s standard interface). tokens total is the sum the caller is
+billed for; we do not normalize across providers because
+the harness-reported number is the deployment-relevant
+quantity. Tokens per solved task is amortized: the cellwide sum
+P of tokens total divided by the cell’s solved
+count, t∈cell tokens totalt /|{t : solvedt }|. Failed
+and infrastructure-error trials are included in the numerator
+(their tokens count); HANG and ERROR trials that exit
+before any LLM call simply contribute 0. This is the cost
+a deployer absorbs per successful task, not the cost of a
+successful trial alone.
+
+4.2. Token Cost per Solved Task
+Table 3 reports tokens per solved task, the primary efficiency
+metric. The ordering is identical for both models: Goose
+≪ OpenHands-SDK < OpenCode. OpenCode consumes
+approximately 40× more tokens per solved task than Goose,
+while pass-rate differences remain within the 0–8 pp harness range above. The gap is not driven by OpenCode
+running more turns: average turn counts are 21–27 for
+OpenCode versus 18–25 for Goose (∼1.2×, well within
+Goose’s 40-turn cap). The per-task token gap is therefore
+not primarily attributable to turn-count differences; it more
+likely reflects per-turn context growth, tool serialization,
+and harness-specific token accounting.
+
+Provider settings. All trials route through the OpenRouter
+API. We use each model’s default OpenRouter sampling (no
+explicit temperature, top p, or max tokens override; whichever defaults the provider applies); no providerrouting override; no harness-level retries on tool-call failure.
+Infrastructure failures (sandbox quota, image build) are classified as ERROR and counted in the denominator of the cell
+(n = 50) but not as solved.
+
+Bootstrap robustness. 95% paired-task bootstrap CIs
+(B=10,000) on tokens per solved task are: Goose Qwen
+[21K, 40K]; Goose MM [25K, 61K]; OpenHands Qwen
+[610K, 1.21M]; OpenHands MM [537K, 1.35M]; OpenCode Qwen [733K, 1.84M]; OpenCode MM [1.01M,
+2.50M]. Goose’s CI upper bound (40–61K) sits well below OpenCode’s CI lower bound (733K–1.01M), so the
+order-of-magnitude gap is robust to bootstrap uncertainty.
+3
+
+The Scaffold Effect in Coding Agents
+
+Harness
+
+Model
+
+Tok/Solve ×Goose Avg. Turns
+
+Goose
+Goose
+OpenHands
+OpenHands
+OpenCode
+OpenCode
+
+Qwen
+MiniMax
+Qwen
+MiniMax
+Qwen
+MiniMax
+
+28,142
+36,950
+841,201
+843,286
+1,147,740
+1,546,977
+
+1.0
+1.0
+29.9
+22.8
+40.8
+41.9
+
+Avg. no-action turns
+
+Table 3. Tokens per solved task and average turns. Lower is better.
+
+17.96
+25.25
+25.95
+24.19
+21.71
+27.46
+
+Qwen
+2
+
+2.16
+2.00
+
+MiniMax
+
+1
+
+0.72 0.66
+0.20
+
+0.30
+
+0
+
+Pass rate (%)
+
+Goose
+
+OpenHands-SDK
+
+OpenCode
+
+Figure 2. Average no-action turns per task. OpenCode exhibits
+10× more no-action turns than Goose, regardless of model. This
+pattern is consistent with the 40× token gap through compounding
+context accumulation.
+
+50
+
+waste thousands of tokens. We frame this as the per-task
+idle-turn tax: a developer running OpenCode interactively
+absorbs both the dollar cost and the wall-clock latency of
+these idle loops.
+
+40
+Goose
+OpenHands-SDK
+OpenCode
+30
+
+105
+
+106
+
+4.5. Failure-Mode Fingerprints
+
+Tokens per solved task (log scale)
+
+Table 4 reports the 6-class failure breakdown per cell. Three
+distinct fingerprints emerge that replicate across both models:
+
+Figure 1. Pareto plot: pass rate (y) vs. tokens per solved task (x,
+log). Goose dominates the frontier; OpenCode is Pareto-dominated
+for both models. The pass-rate spread is small (38–50%); the cost
+spread is two orders of magnitude.
+
+• Goose: REASON-dominated. 20/15 REASON failures (Qwen/MiniMax) with zero VERIFY. When stuck,
+Goose stops rather than commit to a wrong solution.
+The low avg no action turns (0.2/0.3) confirms
+decisive action.
+
+OpenCode budget-control sensitivity. Because OpenCode lacks a turn-budget flag, we check whether the cost
+gap could be an artefact of long runs. Of OpenCode trials
+with recorded turn counts, 88% (Qwen, 42/48) and 71%
+(MiniMax, 34/48) stayed below 40 turns; the maximum
+observed turn count was 67–69. A 40-turn cap (matching
+Goose and OpenHands-SDK) would therefore truncate ∼12–
+29% of OpenCode trials, mostly already in the failure tail.
+The 40× token gap does not come from OpenCode running
+unboundedly long; it comes from per-turn token volume.
+
+• OpenHands-SDK: VERIFY + MAX TURNS.
+6/8
+VERIFY
+and
+6/6
+MAX TURNS.
+hit turn budget count is 8/9, exceeding
+the MAX TURNS classification of 6/6 because runs
+that hit the budget while also raising an exception are
+routed to HANG by the decision tree (Appendix A).
+• OpenCode: TIME + idle spinning. 5/10 TIME and
+4/1 HANG, with zero VERIFY. OpenCode shows 0/0
+MAX TURNS because the harness lacks a turn-budget
+flag through Harbor (Section 3.4); runs that would manifest as MAX TURNS under Goose or OpenHandsSDK instead surface here as TIME or HANG.
+
+4.3. Pareto Frontier: Pass Rate vs. Token Cost
+Figure 1 plots both axes on the same panel. Goose lies on
+the Pareto frontier for both models. No point dominates it
+on cost-at-equal-or-better-pass-rate. OpenCode is Paretodominated by both Goose (on cost, with comparable pass
+rate) and OpenHands-SDK (on cost, with the same pass
+rate).
+
+4.6. Pass Rate by Task Category
+4.4. No-Action Turns
+
+Table 5 pools both models per cell and reports pass rate
+per (category, harness). Differences are mostly small,
+but one is conspicuous: on IMPL (fresh implementation), OpenHands-SDK substantially outperforms Goose
+and OpenCode (69% vs. 38%/38%). All three harnesses
+struggle on SEC (8–17%) and fail completely on SYS (0%).
+
+OpenCode averages 2.0–2.16 no-action turns per task versus
+0.2–0.3 for Goose, a 10× ratio that replicates across both
+models. Each no-action turn carries a full context window
+of input tokens due to message-history accumulation, so two
+such turns per task at average positions ∼ 10 and ∼ 20 each
+4
+
+The Scaffold Effect in Coding Agents
+Table 4.
+Failure-category counts per cell, n = 50.
+Columns: Sv=solved, Rs=REASON, Vf=VERIFY, Tm=TIME,
+MT=MAX TURNS, Hg=HANG, Er=ERROR.
+Harness
+
+Model
+
+Sv Rs Vf Tm MT Hg Er
+
+Goose
+Goose
+OpenCode
+OpenCode
+OpenHands
+OpenHands
+
+Qwen
+MiniMax
+Qwen
+MiniMax
+Qwen
+MiniMax
+
+23
+17
+25
+22
+25
+21
+
+20
+15
+15
+16
+3
+1
+
+0
+0
+0
+0
+6
+8
+
+3
+7
+5
+10
+5
+6
+
+1
+8
+0
+0
+6
+6
+
+2
+2
+4
+1
+4
+7
+
+Table 6. Comparative impact of harness choice vs. model upgrade.
+Variable
+
+Harness
+
+Pass rate (paired)
+0–8 pp
+Tokens/solved task
+40×
+Failure profile
+fingerprint
+No-action turns
+10×
+
+1
+1
+1
+1
+1
+1
+
+Model upgrade
+4–10 pp
+1.0–1.3×
+consistent
+<1.1×
+
+not destructive. “Re-reading the same file three times”
+is cheap for the model but expensive for the human
+reviewer.
+
+Table 5. Pass rate by task category (pooled over both models,
+n = 2×|cat| trials per harness).
+
+5.2. What the Failure Fingerprints Mean
+Cat.
+
+#Tasks Goose OpenCode OpenHands
+
+BUG
+BUILD
+DATA
+IMPL
+ML
+PUZZLE
+SEC
+SYS
+
+8
+6
+7
+8
+8
+5
+6
+2
+
+62%
+50%
+57%
+38%
+56%
+30%
+8%
+0%
+
+75%
+50%
+71%
+38%
+56%
+30%
+17%
+0%
+
+The three harnesses have systematically different failure
+modes regardless of which model they run:
+
+62%
+42%
+64%
+69%
+44%
+40%
+17%
+0%
+
+• Goose stops cleanly when stuck (REASON-dominated,
+zero VERIFY). A user gets an honest “I cannot do this”
+rather than a plausible-but-wrong patch.
+• OpenHands-SDK persists toward closure, accepting
+plausible-but-incorrect solutions (VERIFY) or running
+out of iterations (MAX TURNS). A user must then
+verify outputs more carefully.
+
+For the remaining categories, harness rank order is unstable across categories, a useful caveat for any per-category
+leaderboard.
+
+• OpenCode commits only to solutions that pass tests
+(zero VERIFY), but more often exhausts the wall-time
+cap (TIME, HANG). A user pays in time and tokens,
+but the agent’s positive verdicts can be trusted.
+
+4.7. Summary of Harness vs. Model Effects
+Pass-rate effects of harness and model upgrade are of comparable magnitude and within bootstrap noise at n = 50.
+The cost-side asymmetry is overwhelming: harness choice
+shifts tokens-per-solved-task by 40×, while upgrading the
+model barely moves it (1.0–1.3×).
+
+For human-centered coding-agent evaluation, this is a richer
+signal than pass rate alone: each fingerprint implies a different oversight discipline.
+
+5. Discussion
+
+5.3. Implications for Benchmark Reporting
+
+5.1. What the Cost Gap Means for a Human User
+
+We recommend that coding-agent leaderboards adopt
+harness–model pairs as the unit of evaluation, with three
+first-class metrics alongside pass rate: tokens per solved task,
+average no-action turns per task, and the failure-category
+vector. Reporting only pass rate against model name conflates two independent sources of variance and discards the
+cost and oversight signals that determine whether a coding
+agent is actually deployable.
+
+The 40× token gap is not just an accounting artefact; it has
+direct consequences for the developer who runs these agents
+in the loop:
+• Dollar cost. For one model and one task, ∼40× more
+tokens means ∼40× more API spend, all else equal.
+This dominates the 1–2× price spread between the
+strongest current models.
+
+6. Limitations
+
+• Wall-clock time. OpenCode’s no-action turns are not
+silent: each one is a round-trip API call the user waits
+through. With ∼2 idle turns per task, the user pays a
+per-task wait tax on top of the dollar tax.
+
+• Sample size. n = 50 tasks; with one task corresponding to 2 percentage points, several pass-rate effects we
+observe are within bootstrap noise. We treat them as
+descriptive rather than statistically definitive.
+
+• Oversight burden. A user supervising the agent has
+to read or skim the idle turns to confirm they were
+
+• Token accounting asymmetry. Goose totals are reported without an input/output breakdown via Harbor’s
+5
+
+The Scaffold Effect in Coding Agents
+
+standard interface. The 40× ratio is robust to this: it
+is anchored in totals, which Goose does report. Perdirection comparisons, however, are not available for
+Goose.
+
+concern beyond those generally associated with releasing
+evaluation tooling and trial logs for coding agents.
+
+• Turn-budget asymmetry. Goose and OpenHandsSDK enforce a 40-turn cap; OpenCode is bounded
+only by the 900-second wall-time cap, because OpenCode does not expose a turn-budget flag through Harbor. “Turn” is also harness-defined and may include
+differing numbers of internal LLM calls per harness.
+
+Agentic AI Foundation (originally Block, Inc.). Goose:
+An open-source, extensible ai agent, 2026. URL https:
+//github.com/aaif-goose/goose.
+
+• Three harnesses, two models. The harness-specific
+findings should not be assumed to generalize to all
+scaffold architectures or to commercial closed-source
+agent products that we did not evaluate.
+
+Harbor Framework Team. Harbor: A framework for evaluating and optimizing agents and models in container
+environments, 2026. URL https://github.com/harbor-fra
+mework/harbor.
+
+References
+
+Alibaba. Terminal-Bench Pro. GitHub repository, 2026.
+URL https://github.com/alibaba/terminal-bench-pro.
+
+• Provider defaults may evolve. OpenRouter and the
+upstream provider defaults (sampling parameters, route
+selection, model version) can shift between runs; exact
+replication requires pinning the provider route and sampling settings that were in effect at our run time. The
+released run metadata records the settings available at
+execution time.
+
+Hsieh, C.-P., Sun, S., Kriman, S., et al. RULER: What’s the
+real context size of your long-context language models?
+arXiv preprint arXiv:2404.06654, 2024.
+Jimenez, C. E., Yang, J., Wettig, A., et al. SWE-bench: Can
+language models resolve real-world GitHub issues? In
+International Conference on Learning Representations,
+2024.
+
+7. Conclusion
+
+Merrill, M. A., Shaw, A. G., Carlini, N., Li, B., Raj, H.,
+Bercovich, I., Shi, L., et al. Terminal-bench: Benchmarking agents on hard, realistic tasks in command line
+interfaces. arXiv preprint arXiv:2601.11868, 2026.
+
+We present controlled evidence that harness choice introduces a 40× token-cost difference and harness-specific
+failure fingerprints in coding-agent evaluation, while shifting paired pass rate by at most 8 percentage points. Both
+replicate independently across two recent models. For the
+human-centered coding-agent agenda, this argues that the
+unit of evaluation should be the harness–model pair, with
+cost, idle-turn, and failure-mode signals reported alongside
+pass rate. We include anonymized configs, raw trial logs,
+aggregated snapshots, and analysis scripts as supplementary
+material.
+
+MiniMax. Minimax m2.5: Built for real-world productivity.
+Hugging Face Model Card, 2026. URL https://huggingf
+ace.co/MiniMaxAI/MiniMax-M2.5.
+OpenCode Contributors. Opencode: The open source coding agent, 2026. URL https://github.com/anomalyco/ope
+ncode.
+
+Data and Code Availability
+
+Qwen Team. Qwen3.6-plus: Towards real world agents,
+2026. URL https://qwen.ai/blog?id=qwen3.6.
+
+Anonymized harness configurations, raw Harbor trial logs,
+aggregated snapshots, and the analysis pipeline are available
+at https://anonymous.4open.science/r/scaffold-effects-dl4
+c-supp/, frozen for the duration of review.
+
+Wang, L., Ma, C., Feng, X., et al. A survey on large language model based autonomous agents. Frontiers of
+Computer Science, 18(6):186345, 2024.
+Wang, W., Xu, X., Xu, X., et al. Let it flow: Agentic
+crafting on rock and roll, building the ROME model
+within an open agentic learning ecosystem. arXiv preprint
+arXiv:2512.24873, 2025a.
+
+Impact Statement
+This paper presents work whose goal is to advance the field
+of Machine Learning, specifically the evaluation of coding
+agents. By showing that scaffold choice drives a 40× tokencost gap and harness-specific failure profiles, we hope to
+encourage benchmark reporting that surfaces deployment
+cost and oversight burden, which directly affects the dollar
+cost, latency, and supervisory effort a human developer absorbs when using these systems. We see no specific ethical
+
+Wang, X., Rosenberg, S., Michelini, J., Smith, C., Tran,
+H., Nyst, E., Malhotra, R., Zhou, X., Chen, V., Brennan,
+R., and Neubig, G. The openhands software agent SDK:
+A composable and extensible foundation for production
+agents. arXiv preprint arXiv:2511.03690, 2025b.
+
+6
+
+The Scaffold Effect in Coding Agents
+
+A. Failure Classification Decision Tree
+
+C. Failure Examples (One per Category)
+• REASON.
+train-fasttext-style-subword-embeddings
+(goose/qwen): 10 turns, 16.8K tokens, 237s; agent stops
+voluntarily.
+
+Failure classification is exception-first and matches
+the analysis pipeline (analysis/collect.py,
+classify failure). The ordered rules are:
+
+• VERIFY. simulate-2d-samplingwith-acceptance-stats (openhands-sdk/qwen): 18
+turns, 272K tokens; finish called=true but tests fail.
+
+1. If exception type is non-null, map by exception class: AgentTimeoutError → TIME (the
+900-second
+per-trial
+agent.timeout sec
+fired);
+NonZeroAgentExitCodeError,
+AgentSetupError → HANG;
+DaytonaAuthorizationError,
+EnvironmentBuildError,
+RewardFileNotFoundError,
+parse
+errors → ERROR.
+
+• TIME. detect-c-feature-flags (goose/qwen): 28
+turns, 943s, AgentTimeoutError.
+• MAX TURNS.
+solve-colossal-cave-350-score (goose/qwen):
+40 turns, 296s, no solution.
+• HANG. restore-broken-pip-installation
+(goose/qwen): 0 productive turns; harness exits via
+NonZeroAgentExitCodeError during sandbox setup.
+
+2. Else if solved=true → SOLVED.
+
+• ERROR. build-arm64-qemu-linuxwith-custom-message (openhands-sdk/qwen): 6s,
+DaytonaAuthorizationError due to CPU quota;
+infrastructure failure.
+
+3. Else if hit turn budget=true → MAX TURNS.
+(hit turn budget
+is
+turns used≥max turns; only Goose and
+OpenHands-SDK pass a turn cap to Harbor, so
+OpenCode never produces this category.)
+4. Else if finish called=true → VERIFY (agent
+declared done but the verifier failed).
+5. Otherwise → REASON (agent stopped voluntarily
+without claiming completion).
+This classification has no separate wall-time threshold;
+TIME is set by the AgentTimeoutError alone, which
+fires at the 900-second cap. A 20% random sample was
+manually reviewed for consistency.
+
+B. Selected 50 Task IDs
+The 50 evaluation tasks (alphabetical):
+advanced-json-to-rfc4180-csv-converter, advanced-poker-hand-classifier,
+analyze-and-run-encoded-payload, analyze-arm-shellcode-network-connections,
+analyze-fen-with-stockfish, apache-log-security-analyzer,
+automate-blind-graph-mapping, bash-ddos-traffic-analyzer, bash-tree-diff-sync,
+benchmark-gcc-opt-levels, boot-debian-qemu-with-ssh-check,
+build-arm64-qemu-linux-with-custom-message, build-coq-from-source,
+build-graphicsmagick-1-3-45, build-grpc-user-profile-service,
+build-nginx-1-24-production-server, compare-lasso-ridge-elasticnet,
+compare-lasso-ridge-gene-expression, compute-best-chess-move-san,
+configure-localhost-ssh-key-login, consolidate-valid-prod-credentials,
+count-claude-tokens-medical-papers, count-unique-person-names-conll2003,
+debug-bst-segfault-with-gdb, decode-go-ctf-credentials,
+decrypt-and-restore-backup-fragments, detect-c-feature-flags,
+diagnose-and-repair-broken-pip-installation, find-invalid-blockchain-transactions,
+fix-docker-python-dependency-conflicts, fix-game-server-turn-race-condition,
+fix-nameerrors-using-aliases-mapping, fix-neural-net-weight-init,
+fix-numpy-einsum-optimize-compatibility, implement-lz77-file-compressor,
+implement-tensor-parallel-matmul, migrate-fortran-mcsim-to-gfortran,
+migrate-make-to-cmake-build, mongodb-sales-aggregation-engine,
+repair-broken-shell-data-pipeline, restore-broken-pip-installation,
+sanitize-jinja2-ssti-templates, simulate-2d-sampling-with-acceptance-stats,
+solve-chess-mate-in-two, solve-colossal-cave-350-score,
+solve-escape-room-puzzle-server, solve-train-shunting-puzzle,
+train-fasttext-style-subword-embeddings, train-fraud-detection-model,
+train-sarsa-taxi-agent.
+
+7
+
+

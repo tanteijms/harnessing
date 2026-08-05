@@ -1,0 +1,1847 @@
+Published as a conference paper at ICLR 2026
+
+
+
+
+W EBA RBITER : A P RINCIPLE -G UIDED R EASONING
+P ROCESS R EWARD M ODEL FOR W EB AGENTS
+                    Yao Zhang1,3*† , Shijie Tang1* , Zeyu Li2 , Zhen Han1† , Volker Tresp1,3
+             1
+                    LMU Munich 2 Technical University of Munich 3 Munich Center for Machine Learning (MCML)
+
+
+
+                                                                                Project Page: WebArbiter
+
+
+
+                                                                                      A BSTRACT
+
+
+                                Web agents hold great potential for automating complex computer tasks, yet their
+                                interactions involve long-horizon, sequential decision-making with irreversible
+                                actions. In such settings, outcome-based supervision is sparse and delayed, often
+                                rewarding incorrect trajectories and failing to support inference-time scaling. This
+                                motivates the use of Process Reward Models (WebPRMs) for web navigation,
+                                but existing approaches remain limited: scalar WebPRMs collapse progress into
+                                coarse, weakly grounded signals, while checklist-based WebPRMs rely on brittle
+                                template matching that fails under layout or semantic changes and often mislabels
+                                superficially correct actions as successful, providing little insight or interpretabil-
+                                ity. To address these challenges, we introduce WebArbiter, a reasoning-first,
+                                principle-inducing WebPRM that formulates reward modeling as text generation,
+                                producing structured justifications that conclude with a preference verdict and
+                                identify the action most conducive to task completion under the current context.
+                                Training follows a two-stage pipeline: reasoning distillation equips the model
+                                with coherent principle-guided reasoning, and reinforcement learning corrects
+                                teacher biases by directly aligning verdicts with correctness, enabling stronger
+                                generalization. To support systematic evaluation, we release W EB PRMB ENCH, a
+                                comprehensive benchmark spanning four diverse web environments with rich tasks
+                                and high-quality preference annotations. On W EB PRMB ENCH, WebArbiter-7B
+                                outperforms the strongest baseline, GPT-5, by 9.1 points. In reward-guided trajec-
+                                tory search on WebArena-Lite, it surpasses the best prior WebPRM by up to 6.4
+                                points, underscoring its robustness and practical value in complex web tasks.
+
+
+
+
+                                                                                                                                 Gemini-2.5-Flash      LIama-3-70B-Instruct    DeepSeek-R1   WebShepherd-8B
+
+                           80                                                                                           100      GPT-4o-mini        GPT-4o     Claude-3.7-Sonnet    GPT-5    WebArbiter-7B
+                                                                                             Average BoN Accuracy (%)
+Average BoN Accuracy (%)
+
+
+
+
+                                         WebArbiter (7B)
+                           70                                                                                           80
+                                                                             GPT-5
+                                                                             Claude-3.7-Sonnet
+                           60     WebArbiter (3B)                   GPT-4o
+                                                                             Gemini-2.5-Flash
+                                                               DeepSeek-R1
+                                                                             GPT-4o-mini
+                                                                                                                        60
+                                                LLama3-70B-Instruct
+                           50
+                                 WebShepherd-3B
+                                        WebShepherd-8B
+                                                                                                                        40
+                           40         Qwen2.5-7B-Instruct
+
+                                                                                                                        20
+                           30
+                                 Qwen2.5-3B-Instruct
+
+                           20                                                                                            0
+                                3B 7B 8B                70B Unknown                                                           Mind2Web         WebArena AssistantBench WorkArena
+                                    Number of Parameters (B)                                                                                          Domains
+
+
+Figure 1: Performance comparison on W EB PRMB ENCH. Left: Average Best-of-N Acc vs. model
+size, showing superior efficiency despite smaller scale. Right: Domain-wise Avg BoN Acc, where
+WebArbiter achieves the best results across all environments, confirming robustness and scalability.
+
+
+                                                                                                                    1
+Published as a conference paper at ICLR 2026
+
+
+
+
+1       I NTRODUCTION
+Large Language Models (LLMs) (Achiam et al., 2023; Guo et al., 2025a) have demonstrated impres-
+sive capabilities in planning (Huang et al., 2024; Zhang et al., 2025a), decision-making (Li et al.,
+2024), and complex task execution (Xi et al., 2024; Zhang et al., 2025b). Extending these abilities
+with browser access enables LLM agents to perform complex web tasks similar to humans (OpenAI,
+2025a; Anthropic, 2024a; Adept, 2022). However, web interactions involve long horizons, multi-step
+decisions, and actions that can be irreversible. For example, submitting an incorrect form may not be
+recoverable. This requires agents to make reliable decisions throughout the interaction process, rather
+than relying solely on final outcomes. Traditional Outcome Reward Models (ORMs) are ill-suited:
+they provide only sparse and delayed feedback, may misclassify incorrect trajectories as successes,
+and cannot guide inference-time strategies, such as reward-guided search.
+Recent studies on web agents (Zhang et al., 2025b; Koh et al., 2025) have introduced step-level
+rewards using LLM-as-judge. While such supervision can be useful, LLM-as-judge suffers from
+high cost, limited scalability, and susceptibility to hallucination, often rewarding fluent but incorrect
+actions. This motivates the development of dedicated Process Reward Models (WebPRMs) for web
+tasks. Existing WebPRMs largely fall into two categories: scalar WebPRM (Miao et al., 2025), which
+collapse progress into coarse scores with little interpretability or weak grounding; and generative
+WebPRM (Chae et al., 2025), which rely on checklists that are brittle under dynamic layouts and
+state-dependent action semantics. Moreover, lacking explicit reasoning, generative WebPRMs remain
+vulnerable to surface correlations and sensitive to page changes. These limitations highlight the
+need for a reasoning-first WebPRM that can verify progress, resist superficial biases, and provide
+interpretable chains for diagnosing errors.
+To this end, we propose WebArbiter, a reasoning-first, principle-inducing WebPRM. It formulates
+process reward modeling as text generation: given task context and candidate actions with their
+reasoning traces, the model produces a structured justification that concludes with a preference verdict,
+identifying the action most conducive to task completion. Unlike scalar scores or checklist-based
+methods tied to fixed templates, WebArbiter dynamically derives principles from user intent and
+the current state, incorporates them into reasoning chains that verify whether an action advances
+task completion. Training follows a two-stage pipeline: reasoning distillation equips the model with
+coherent principle-guided reasoning, and reinforcement learning (RL) corrects teacher biases and
+aligns verdicts with correctness. This design transforms reward signals from shallow correlations
+into auditable analyses, making judgments robust to environment and page variations, resistant to
+spurious cues, and accurate in credit assignment.
+To advance the evaluation of WebPRMs, we introduce W EB PRMB ENCH, the first comprehensive
+evaluation benchmark spanning diverse environments dedicated to WebPRMs. It provides 1,150
+step-level preference instances, each consisting of one correct action and four rejected alternatives,
+collected across 4 web environments: AssistantBench (Yoran et al., 2024), Mind2Web (Deng et al.,
+2023), WorkArena (Drouin et al., 2024; Boisvert et al., 2025), and WebArena (Zhou et al., 2023).
+The tasks span everyday activities such as online shopping and forum posting, as well as enterprise
+scenarios like updating schedules in IT management platforms. By combining scale, diversity, and
+fine-grained supervision, W EB PRMB ENCH establishes a unified standard for systematic evaluation
+of WebPRMs, with Pairwise and Best-of-N (BoN) Accuracy as the primary metrics.
+As shown in Fig. 1, experiments on W EB PRMB ENCH show that WebArbiter achieves the highest
+Avg. BoN Acc among all evaluated models, outperforming the strongest proprietary LLM baseline,
+GPT-5, by 9.1 points, and consistently surpassing the previous SOTA WebPRM, WebShepherd,
+across all environments. Beyond static evaluation, WebArbiter also proves effective in practice: in
+reward-guided trajectory search on WebArena-Lite (Liu et al., 2024b), it delivers substantial gains,
+surpassing WebShepherd by up to 6.4 points, further demonstrating robustness in realistic interaction
+settings.
+The key contributions of this work are:
+         1. We propose WebArbiter, a reasoning-first, principle-inducing PRM trained with reasoning
+            distillation and RL, providing auditable reasoning chains and correctness-aligned signals.
+    *
+        Equal contribution.
+    †
+        Corresponding authors.
+
+
+                                                   2
+Published as a conference paper at ICLR 2026
+
+
+
+
+      2. We release W EB PRMB ENCH, the first comprehensive evaluation benchmark to provide
+         systematic WebPRM evaluation across 4 web environments, using Pairwise and Best-of-N
+         (BoN) Accuracy as standard metrics.
+      3. We show that WebArbiter achieves SOTA performance on W EB PRMB ENCH, surpassing
+         both proprietary LLMs and the previous SOTA WebPRM. In reward-guided trajectory search
+         on WebArena-Lite, WebArbiter delivers gains of up to 6.4 points in success rate over the
+         best prior WebPRM.
+      4. We analyze the effects of different training components through systematic ablations, show-
+         ing that cold-start RL alone is unstable across environments, whereas reasoning distillation
+         and explicit principles are essential for stable and transferable progress-aware judgments,
+         with RL primarily acting as an amplifier.
+
+2     R ELATED W ORK
+2.1   LLM-BASED AUTONOMOUS W EB AGENTS
+
+LLM advances have enabled browser-operating agents (Kim et al., 2024; Sun et al., 2024; Prasad
+et al., 2023; Fu et al., 2024; Ma et al., 2023; Zheng et al., 2023; Tao et al., 2023). One line distills
+environment-specific state–action pairs from demonstrations, strong on seen states yet brittle on novel
+ones, with SteP as a leading example on WebArena (Sodhi et al., 2024; Zhou et al., 2023). A second
+line pursues open-ended exploration via reflexive evaluation and search (Pan et al., 2024; Shinn et al.,
+2024; Koh et al., 2024; Zhang et al., 2025b). A third direction applies RL (Qi et al., 2025; Wei et al.,
+2025), yet real sites provide sparse and delayed signals, which makes value learning unstable without
+dense step feedback. Therefore, WebAgents require a process-level judge that assesses progress step
+by step and supplies auditable signals for search and planning.
+
+2.2   R EWARD M ODELS IN R EASONING AND W EB TASKS
+
+RMs fall into two families. Scalar RMs attach a single numeric score to a response and use either
+absolute or discriminative schemes for evaluation (Uesato et al., 2022; Ouyang et al., 2022; Liu
+et al., 2024a; 2025; Park et al., 2024; Wang et al., 2024a; 2023b; 2024b). Generative RMs instead
+produce natural–language feedback from which rewards are extracted, aligning with LLM-as-Judge
+and supporting both single-instance evaluation and multi-response comparison; they show promising
+scalability but raise reliability concerns due to bias and hallucination (Lightman et al., 2023; Wang
+et al., 2023a; Zhang et al., 2025d; Wu et al., 2024; Ye et al., 2025; Zhang et al., 2024; 2025c).
+Building on these, Reasoning RMs cast judging as a deliberate process: they first generate an
+explicit, context-grounded chain of principle and analysis, then issue a single preference verdict,
+yielding adaptive test-time compute, stronger grounding, and interpretable feedback (Chen et al.,
+2025; Guo et al., 2025b; Mahan et al., 2024). In web agents, action rewards have been derived by the
+following methods: LLM-as-Judge (Zhang et al., 2025b; Koh et al., 2025), slow and unstable during
+search; scalar scoring (Miao et al., 2025), which collapses progress into coarse values with little
+interpretability and weak grounding; and checklist-driven generative feedback (Chae et al., 2025),
+whose external templates are brittle under layout and semantic drift and prone to surface correlations.
+These limitations motivate a reasoning-first approach that turns rewards from shallow correlations
+into auditable analyses. WebArbiter produces structured justifications with a single preference verdict,
+induces principles from the current instruction and state, and is trained by reasoning distillation
+followed by RL, so that judgments remain robust to environment variations, resist spurious cues, and
+provide accurate credit assignment while supporting inference-time scaling.
+
+3     M ETHODOLOGY
+In this section, we present the design of WebArbiter. Fig. 2 provides an overview of the WebArbiter
+framework, including the two-stage training pipeline and the inference-time principle-guided decision
+process. We begin by framing web navigation as a Partially Observable Markov Decision Process
+(POMDP) in §3.1, then describe how we construct a pairwise-preference dataset for training in
+§3.2. We introduce the training pipeline of WebArbiter model in §3.3. For clarity, we summarize all
+notations in Appendix A.
+
+
+                                                   3
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                                                                          Inference Phase
+
+
+
+
+                                                                                                  Principles
+
+
+
+
+                                                                                       Principle 1: Clarity and helpfulness
+                                                                                       Principle 2: Correctness of reasoning
+                                                                                       Principle 3: Task progress
+
+
+
+
+                                                                                       Principle 1: Clarity and helpfulness
+                                                                                       Response 1 provides clear navigation
+                                                                                       instructions while Response 2
+                                                                                                            ....
+
+
+
+                                                                                                 Answer: Response 1
+
+
+
+
+Figure 2: Overview of WebArbiter. Given an instruction I, current observation op , and history
+(a<p , c<p ), the model compares candidate actions (a1p , c1p ) and (a2p , c2p ). In Stage 1, principle-
+guided reasoning traces are distilled from a stronger teacher LLM. In Stage 2, WebArbiter is
+trained with RL using verifiable rewards R ∈ {−1, +1}, producing structured justifications and a
+final verdict. During inference, the model induces principles (e.g., clarity, correctness, progress)
+from (I, op , a<p , c<p , (a1p , c1p ), (a2p , c2p )), applies them to candidate actions, and outputs an auditable
+judgment identifying the action that best advances task completion.
+
+3.1    BACKGROUND
+
+We formalize web navigation as a POMDP. The environment E is defined by a state space S, an action
+space A, and an observation space O. T : S ×A → S denotes the state transition function. At step p,
+the agent receives a partial observation op ∈ O, executes ap ∈ A, and transitions to sp+1 = T (sp , ap )
+with a new observation op+1 . Following WebArena (Zhou et al., 2024), we represent observations
+using accessibility trees, i.e., text-only encodings of visible interactive elements and their attributes.
+Given a task instruction I and the initial state s0 ∈ S, the agent aims to generate a trajectory
+τ = (a1 , . . . , aP ) that completes the task. Here P is the trajectory length and ap ∈ A denotes the
+action at step p. The task evaluator determines whether the task is completed based on the final state.
+
+3.2    T RAINING DATASET C ONSTRUCTION
+
+We build on the W EB PRM C OLLECTION (Chae et al., 2025) for training WebArbiter. Each instance
+consists of an instruction I, a sequence of observations O = (o1 , . . . , oP ), and expert-annotated
+trajectories. Specifically, the dataset provides a set of positive actions A+ = (a+            +
+                                                                                  1 , . . . , aP ) taken from
+                                                  −        −        −
+expert demonstrations and negative actions A = (a1 , . . . , aP ) obtained from rejected trajectories.
+We convert these into pairwise preference samples where each candidate action is paired with its
+reasoning trace, yielding the preference dataset DTrain used for WebArbiter training.
+
+3.3    W EBA RBITER : A P RINCIPLE -I NDUCING R EASONING P ROCESS R EWARD M ODEL
+
+WebArbiter is built on a Transformer-decoder backbone and formulates process reward modeling
+as a text generation task. At each state, it evaluates candidate actions {(aqp , cqp )}Qq=1 , where each
+action aqp is paired with a reasoning trace cqp explaining why the agent generated this action. Given
+task instruction I, observation op , and history (a<p , c<p ), the model autoregressively generates
+a structured justification j = (j1 , . . . , jL ) of length L that concludes with a preference verdict ŷ
+selecting the most appropriate action. The historical traces are c<p = {c1 , . . . , cp−1 }, i.e., the
+per-action reasoning traces for previously executed actions. A concrete training example is provided
+in Appendix B. While our experiments instantiate this framework in the standard pairwise preference
+setting, the design is general and extends naturally to multi-candidate settings.
+
+
+                                                        4
+Published as a conference paper at ICLR 2026
+
+
+
+
+Unlike the scalar WebPRM (Miao et al., 2025) that collapses progress into opaque scores or the
+checklist-based WebPRM (Chae et al., 2025), WebArbiter is a reasoning-first, principle-inducing
+WebPRM: it derives principles from user intent and the current state, integrates them into reasoning
+chains that explicitly assess whether each candidate action advances task completion. This design
+moves reward signals beyond shallow correlations toward auditable analyses, yielding judgments that
+are robust to environment changes, resistant to spurious cues, and precise in credit assignment.
+Formally, the preference dataset is defined as
+                                           (i)   (i)
+                 DTrain = {(I (i) , o(i)               1(i) 1(i)   2(i) 2(i)  (i) M
+                                     p , a<p , c<p , (ap , cp ), (ap , cp ), y )}i=1 ,                    (1)
+where y ∈ {a1p , a2p } denotes the preferred action. For notational simplicity, let
+                               x = (I, op , a<p , c<p , (a1p , c1p ), (a2p , c2p )).                      (2)
+
+WebArbiter πθ is parameterized by θ and models the justification j autoregressively:
+                                                       L
+                                                       Y
+                                       πθ (j | x) =          πθ (jl | x, j<l ).                           (3)
+                                                       l=1
+
+
+3.3.1    T RAINING OVERVIEW
+The overall training objective is to maximize the likelihood that the predicted preference matches the
+ground truth:
+                              max E(x,y)∼DTrain , ŷ∼πθ (j|x) [1(ŷ = y)] .                        (4)
+                                 πθ
+
+Training proceeds in two stages. First, reasoning distillation, described in §3.3.2, equips the model to
+generate coherent, principle-guided justifications, promoting judgments grounded in explicit reason-
+ing rather than surface correlations, a property validated by ablation studies in §5.1.3. Concretely, we
+sample K examples from DTrain to construct DSFT for supervised distillation, while the remaining
+data form DRL for RL. Second, RL, detailed in §3.3.3, aligns the model’s verdicts with correctness
+signals and yields interpretable step-level rewards for long-horizon decision-making. Together, these
+stages enable WebArbiter to provide robust, interpretable, and scalable supervision for web agents.
+
+3.3.2    S TAGE 1: R EASONING D ISTILLATION
+Directly prompting an instruction-tuned LLM as a reward model often yields superficial, inconsistent
+chains that do not justify why an action advances the task. We therefore distill principle-guided
+reasoning from a stronger teacher. Concretely, o3 synthesizes structured justifications that first
+derive task-specific principles from the instruction and state, then ground these principles in the
+page, compare candidate actions against them, and finally output the preferred action. This equips
+WebArbiter with principles rather than surface heuristics. Ablations in §5.1.3 show that removing
+explicit principles and relying solely on reasoning-based justifications notably degrades performance,
+highlighting the role of principle induction in stabilizing step-level judgments. Given (x(i) , y (i) ) ∈
+                                                         (i)           (i)
+DSFT , the teacher generates a justification ĵ (i) = (ĵ1 , . . . , ĵLi ). The distillation dataset is then:
+DSFT = {x(i) , ĵ (i) )}K
+                        i=1 .
+
+Objective. Reasoning distillation adjusts θ to maximize the likelihood of generating the teacher
+justification ĵ that concludes with the preferred action y given x. We minimize the standard negative
+log-likelihood:
+                                             K    Li
+                                          1 X X             
+                                                               (i)          (i)
+                                                                                
+                            LSFT (θ) = −              log πθ ĵl | x(i) , ĵ<l .                   (5)
+                                         K i=1
+                                                       l=1
+
+
+3.3.3    S TAGE 2: R EINFORCEMENT L EARNING
+While distillation provides initial reasoning ability, it inherits teacher biases and may overfit to
+superficial patterns, limiting generalization to unseen environments. To further enhance judgment
+accuracy, stability, and generalization, we introduce a RL stage. WebArbiter πθ is treated as a
+judgment policy that outputs a justification j that concludes with a final verdict ŷ. During rollout,
+
+
+                                                         5
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 1: Data distribution of W EB PRMB ENCH, the first comprehensive evaluation benchmark
+spanning diverse environments for WebPRMs.
+
+                                 Mind2Web
+    Environment                                               WebArena   AssistantBench   WorkArena   Total
+                  Cross-Task   Cross-Website   Cross-Domain
+    Count            142             148           417          201           30             212      1150
+
+
+
+πθ generates the full justification and verdict, after which a correctness reward R(x, ŷ) ∈ {−1, 1} is
+assigned solely based on whether ŷ matches the ground-truth preference y. The distilled model from
+§3.3.2 serves as the reference policy πref , ensuring stable optimization.
+Objective. RL adjusts θ to maximize the expected reward while stabilizing reasoning style via KL
+regularization. The optimization objective is defined as:
+                                                      h       i
+               LRL (θ) = max E(x,y)∼DRL , ŷ∼πθ (j|x) R(x, ŷ) − β DKL (πθ ∥ πref ) .         (6)
+                                πθ
+
+In practice, we adopt Group Relative Policy Optimization (GRPO) (Shao et al., 2024) to optimize
+this objective, which enables stable updates under binary verifiable rewards. Through this RL stage,
+WebArbiter directly aligns its verdicts with correctness signals and converts structured justifications
+into reliable, interpretable step-level reward signals.
+
+4     W EB PRMB ENCH
+
+This section introduces W EB PRMB ENCH, a multi-environment benchmark for evaluating WebPRMs.
+
+4.1     B ENCHMARK C ONSTRUCTION
+
+W EB PRMB ENCH is constructed from sucessful trajectories in AGENT R EWARD B ENCH (Lù
+et al., 2025), expanding beyond W EB R EWARD B ENCH (Chae et al., 2025), which only provides
+Mind2Web (Deng et al., 2023) and limited WebArena data (Zhou et al., 2023). We enrich
+WebArena with additional trajectories and incorporate AssistantBench (Yoran et al., 2024) and
+WorkArena (Drouin et al., 2024; Boisvert et al., 2025), resulting in broader coverage of real-world
+tasks across four environments. Mind2Web emphasizes cross-task generalization across hetero-
+geneous websites. WebArena provides controlled environments such as shopping, CMS, Reddit,
+and GitLab. AssistantBench introduces open-world tasks on real websites. WorkArena focuses on
+enterprise workflows, including IT and HR. This diversity enables systematic evaluation across both
+consumer-facing and enterprise scenarios, covering a broad range of task complexities.
+For each state, the action from the successful trajectory is retained as the positive label, and four
+rejected alternatives with associated reasoning traces are synthesized to form preference pairs. To
+ensure data quality, we sample negatives from diverse policy models to broaden coverage, apply
+rule-based filters to remove invalid or mismatched actions, discard inconsistent cases, and conduct
+expert verification to ensure reliability. We also conduct targeted auditing to eliminate false negatives.
+To avoid positional bias, the positive action is not fixed to a specific side and may appear on either
+side of the preference pair. Reasoning traces are truncated to a fixed length to minimize formatting
+noise. The resulting benchmark spans 1,150 step-level preference instances across four environments,
+as shown in Tab. 1. Full construction details and benchmark statistics are provided in Appendix E.
+
+4.2     E VALUATION P ROTOCOL
+
+Evaluating WebPRMs requires metrics that capture both local preference fidelity and global decision
+reliability under realistic multi-candidate settings. Inspired by RMB (Zhou et al., 2025), we adopt
+two complementary metrics: Pairwise Accuracy, which measures correctness on preference pairs,
+and Best-of-N (BoN) Accuracy, which evaluates robustness when ranking among multiple distractors.
+Compared with Pairwise Acc, BoN Acc applies a stricter criterion by requiring the correct action to
+outrank all distractors simultaneously, providing stronger discriminative power and better alignment
+with downstream agent performance. A deeper analysis of BoN vs. Pairwise Acc is in Appendix F.
+
+
+                                                         6
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 2: Results on W EB PRMB ENCH with Pairwise and BoN Acc. ⋆ denotes our models. Bold
+numbers indicate the best results, while underlined numbers denote the second best. Our WebArbiter-
+7B achieves the highest Avg BoN Acc, outperforming the second-best baseline, i.e., GPT-5, by 9.1.
+
+                             Mind2Web                WebArena           AssistantBench     WorkArena             Avg.
+    Models
+                           Pairwise   BoN       Pairwise     BoN     Pairwise     BoN    Pairwise   BoN     Pairwise    BoN
+    LLM-as-judge, Proprietary Language Models
+    GPT-4o-mini             81.74     50.92      78.23       56.72      89.17    73.33    81.43     46.70    82.64      56.92
+    GPT-4o                  79.99     52.62      84.58       66.67      85.83    66.67    84.33     55.19    83.68      60.29
+    GPT-5                   80.86     62.39      84.83       71.64      81.67    63.33    81.14     64.62    82.13      65.50
+    Claude-3.7-Sonnet       80.20     57.90      82.80       64.10      81.50    61.30    82.10     60.60    81.65      60.98
+    Gemini-2.5-Flash        81.30     57.01      82.71       62.19      80.00    63.33    83.30     56.13    81.83      59.67
+    DeepSeek-R1             81.62     57.37      82.04       60.21      78.49    56.18    84.12     63.89    81.57      59.41
+    LLM-as-judge, Open-source Language Models
+    Qwen2.5-3B-Instruct     76.46     36.93      60.32       15.42      75.83    33.33    64.45     19.34    69.27      26.76
+    Qwen2.5-7B-Instruct     77.79     39.18      74.88       42.79      84.17    53.33    77.58     35.85    77.61      42.78
+    Llama-3-70B-Instruct    80.55     49.36      77.36       50.75      85.83    70.00    79.08     40.09    80.71      52.55
+    WebPRMs (3B)
+    WebShepherd-3B          87.50     65.21      68.16       41.29      66.67    46.67    50.00     21.23    68.08      43.60
+    ⋆ WebArbiter-3B         93.32     78.42      81.97       56.22      78.33    46.67    81.01     54.81    83.65      59.06
+    WebPRMs (7B+)
+    WebShepherd-8B          86.66     73.69      68.33       43.88      55.92    30.00    54.56     25.53    64.34      43.28
+    ⋆ WebArbiter-7B         97.07     89.53      88.43       68.66      89.17    70.00    82.09     70.19    89.19      74.60
+
+
+
+Pairwise Acc. Given a preference pair (a+ , a− ), where a+ is the correct action and a− is a rejected
+one, the WebPRM is correct if it assigns a higher preference to a+ . Formally:
+                                      1          X
+                                                          1 πθ (a+ ) ≻ πθ (a− ) .
+                                                                              
+                  Acc Pairwise =                                                                  (7)
+                                   |DBench | + −
+                                                          (a ,a )∈DBench
+
+
+BoN Acc. For each instance (a+ , a−1 , . . . , a−Q ) ∈ DBench , the WebPRM is considered correct only
+when a+ is consistently ranked above all Q distractors, with Q = 4 in our benchmark. BoN Acc is:
+                                                          |DBench | Q
+                                                 1         X Y                              −
+                            Acc BoN =                                   1[πθ (a+           q
+                                                                               i ) ≻ πθ (ai )].                            (8)
+                                              |DBench |    i=1   q=1
+
+
+5      E XPERIMENTS
+We conduct comprehensive experiments to evaluate WebArbiter on the reward modeling benchmark
+W EB PRMB ENCH in § 5.1 and on practical applications in § 5.2.
+
+5.1      W EB PRMB ENCH
+
+5.1.1        E XPERIMENTAL S ETUP
+Baselines. We compare WebArbiter against three categories of baselines. (1) Proprietary LLM-as-
+judge models, including GPT-4o-mini (OpenAI, 2024a), GPT-4o (OpenAI, 2024b), GPT-5 (OpenAI,
+2025b), Claude-3.7-Sonnet (Anthropic, 2025), Gemini-2.5-Flash (Pichai & Hassabis, 2025), and
+DeepSeek-R1 (Guo et al., 2025a), which are prompted to act as judges by selecting the preferred
+action given task context. (2) Open-source LLM-as-judge models, represented by Qwen2.5-3B-
+Instruct and Qwen2.5-7B-Instruct (Qwen et al., 2025), and Llama-3-70B-Instruct (Meta, 2024),
+providing accessible yet competitive instruction-tuned baselines. (3) WebPRMs, where we include
+WebShepherd (Chae et al., 2025).
+
+Implementation Details. We train WebArbiter on WEBPRM Collection (Chae et al., 2025), which
+comprises 30k step-level preference pairs drawn from the Mind2Web environment. We use 10k
+pairs for stage-1 reasoning distillation and the remainder for stage-2 RL. Models are initialized from
+
+
+                                                                 7
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 3: Ablation results on W EB PRMB ENCH with Qwen2.5-7B-Instruct as backbone. We report
+Pairwise and BoN Acc across web environments. WebArbiter, combining principle-guided reasoning
+distillation with RL, achieves the highest overall performance.
+
+                                           Mind2Web           WebArena           AssistantBench       WorkArena             Avg.
+ Method
+                                         Pairwise   BoN     Pairwise     BoN     Pairwise   BoN     Pairwise   BoN     Pairwise    BoN
+ Instruct (Original)                      77.79     39.18    74.88       42.79    84.17     53.33    77.58     35.85    77.61      42.78
+ Instruct + Cold Start RL                 96.18     86.00    71.10       35.80    72.40     33.60    74.90     37.90    78.15      48.33
+ Instruct + Cold Start RL + Principles    96.18     88.00    77.80       46.30    80.10     48.90    82.40     51.80    84.12      58.75
+ Instruct + SFTw/o Principles + RL        98.48     94.34    74.60       41.50    77.20     40.20    79.10     44.60    82.35      55.16
+ ⋆ WebArbiter-7B                          97.07     89.53    88.43       68.66    89.17     70.00    82.09     70.19    89.19      74.60
+
+
+
+Qwen2.5-3B-Instruct and Qwen2.5-7B-Instruct (Qwen et al., 2025) and fine-tuned with LoRA (Hu
+et al., 2022). Further implementation details are provided in the Appendix C, and all prompts are
+provided in Appendix D.
+
+Evaluation Metrics. We report results using two complementary metrics: Pairwise Accuracy,
+which measures correctness on individual preference pairs, and Best-of-N (BoN) Accuracy, which
+evaluates robustness under multi-candidate settings. Detailed definitions are provided in § 4.2.
+
+5.1.2     M AIN R ESULTS
+WebArbiter Significantly Outperforms Baselines. As shown in Tab. 2, WebArbiter achieves the
+highest Avg. Pairwise Acc and Avg. BoN Acc, surpassing both proprietary and open-source LLMs.
+While LLM-as-judge methods often maintain moderate Pairwise Acc, their performance drops sharply
+on BoN Acc, revealing poor robustness to hard negatives. In contrast, WebArbiter sustains strong
+results on both metrics, establishing its reliability under realistic multi-candidate settings. We show
+that the proposed training pipeline generalizes across backbone families in Appendix G, where
+WebArbiter-8BQwen3 achieves the highest Avg. BoN Acc of 76.66%, and provide additional analyses
+of inference-time scaling in Appendix H.
+Advantage over the SOTA WebPRM. WebShepherd (Chae et al., 2025) represents the previous
+SOTA WebPRMs. Trained on the same WEBPRM Collection, which was drawn from the Mind2Web
+environment, WebArbiter-7B achieves an Avg. BoN Acc of 74.60%, surpassing WebShepherd-8B
+by an absolute gain of 31%. Unlike WebShepherd, which relies on fragile checklists, WebArbiter
+employs principle-guided reasoning, yielding judgments robust to environment and page variations.
+Case studies illustrating these differences are provided in Appendix I.
+Robust Generalization Across Environments. As shown in Tab. 2, it attains SOTA BoN Acc on
+Mind2Web and WorkArena, and remains competitive with strong proprietary LLMs on WebArena
+and AssistantBench. These results indicate that principle-guided reasoning enables both effective in-
+domain learning and robust performance in heterogeneous, noisy, and enterprise-scale environments.
+
+5.1.3     A NALYSIS OF T RAINING D ESIGN
+Training Recipes We compare four training variants to disentangle the effects of RL, principle
+guidance, and justification style. Instruct (Original) denotes a purely instruction-tuned model without
+additional optimization. Instruct + Cold Start RL directly applies RL on top of the instruction
+model. Instruct + Cold Start RL + Principles augments RL with principle prompting during training,
+enabling explicit principle induction before judgment. Instruct + SFTw/o Principles + RL performs
+reasoning distillation without principles, followed by RL, thereby testing whether narrative-style
+justifications alone are sufficient. As shown in Tab. 3, WebArbiter achieves the best performance.
+Explicit principles anchor judgments to progress, producing stable supervision under multi-candidate
+web settings.
+RL Alone is Unstable Across Web Environments. Cold Start RL performs well on in-domain
+Mind2Web but collapses on out-of-domain benchmarks. This highlights that reward optimization
+without reasoning distillation struggles in noisy and complex environments.
+Principles Enable Cross-Environment Generalization. Augmenting RL with principles improves
+both Avg. Pairwise and BoN Acc, especially on AssistantBench and WorkArena, where real-world
+
+
+                                                                     8
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 4: Results on W EB PRMB ENCH under full-data and limited-data (10K) training regimes. We
+report Pairwise and BoN Acc across web environments. Reasoning distillation improves over answer-
+only SFT, while WebArbiter, i.e., reasoning distillation + RL, achieves the best overall performance.
+
+                                                  Mind2Web          WebArena         AssistantBench       WorkArena             Avg.
+ Method
+                                               Pairwise   BoN     Pairwise   BoN     Pairwise   BoN     Pairwise   BoN     Pairwise    BoN
+ Train on Full Data
+ Instruct + SFT                                  85.14    60.91    80.85     52.73    82.50     56.67    79.57     52.88    82.02      55.80
+ Instruct + Distilled + SFT                      87.42    61.18    81.59     52.73    83.33     63.33    81.13     56.73    83.37      58.49
+ ⋆ WebArbiter-7B (Instruct + Distilled + RL)     97.07    89.53    88.43     68.66    89.17     70.00    82.09     70.19    89.19      74.60
+ Train on 10K (Stage-1 Reasoning Distillation) Data
+ Instruct + SFT                                  84.53    60.82    82.21     58.71    82.50     56.67    80.58     39.62    82.46      53.96
+ Instruct + Distilled                            85.20    63.40    83.10     61.80    83.00     60.20    81.40     55.60    83.18      60.25
+
+
+
+
+tasks require context- and state-dependent judgments beyond surface layout cues. AssistantBench
+features open-world websites with high structural variability, while WorkArena involves enterprise
+workflows governed by state-dependent constraints. Principle-guided reasoning provides transferable
+criteria for assessing true task progress in both cases, improving robustness and generalization.
+Reasoning Without Principles is Insufficient. SFTw/o Principles + RL, which relies solely on narrative-
+style justifications, improves linguistic fluency and coherence of the generated explanations but
+consistently underperforms principle-aware settings. Without explicit principles to anchor judgment,
+the model tends to rationalize actions post hoc based on surface plausibility, making it vulnerable to
+spurious correlations and context-specific cues. As a result, narrative reasoning alone is insufficient
+to reliably track genuine task progress in complex, long-horizon real-world web navigation.
+
+Reasoning Supervision We analyze the role of reasoning supervision by comparing answer-
+only SFT, distilled reasoning, and RL under both full-data and limited-data settings. Instruct +
+SFT optimizes the instruction-tuned model to directly output the final preference decision, without
+exposing any intermediate reasoning or justification during training. Instruct + Distilled + SFT
+runs an answer-only SFT stage on top of the distilled checkpoint, fine-tuning the model directly
+toward the final decision and serving as a controlled comparison to RL-based training. WebArbiter
+(Instruct + Distilled + RL) further builds upon distilled reasoning by applying RL with verifiable
+rewards, encouraging principle-guided judgments that better reflect true task progress. Results on
+W EB PRMB ENCH are reported in Tab. 4.
+Reasoning Distillation Improves Judgment Stability, with RL as an Amplifier. Comparing
+Instruct + Distilled + SFT with Instruct + SFT, we find that reasoning supervision leads to more
+reliable reward judgments, particularly in multi-candidate settings measured by BoN Acc. Under
+the full-data setting, applying answer-only SFT after distillation yields environment-dependent
+gains, as final-answer optimization can reintroduce shortcut correlations specific to individual web
+environments. Nevertheless, reasoning distillation induces a more stable discrimination among
+competing trajectories by grounding judgments in true task progress rather than surface-level cues.
+Building upon this reasoning distillation phase, WebArbiter further applies RL to enlarge the margin
+between truly progress-making and spurious trajectories, achieving the highest overall performance.
+Reasoning Supervision Is Especially Effective Under Limited Data. Under the 10K (Stage-1
+Reasoning Distillation) setting, Instruct + Distilled consistently outperforms Instruct + SFT across
+all environments, yielding clear improvements in both Pairwise and BoN Acc. Since both models are
+trained with identical data budgets, these gains cannot be attributed to data scale, but instead reflect a
+training objective that explicitly biases the model toward progress-aware reward judgments.
+
+5.2     R EWARD -G UIDED T RAJECTORY S EARCH
+
+5.2.1      E XPERIMENTAL S ETUP AND I MPLEMENTATIONS
+
+Reward-guided trajectory search represents one of the most practical applications of PRMs, as
+it directly leverages fine-grained step-level supervision to improve decision quality during agent
+execution. To evaluate WebArbiter in this setting, we conduct experiments on WebArena-Lite (Liu
+et al., 2024b), which contains diverse, long-horizon tasks such as online shopping and content
+
+
+                                                                     9
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 5: Success Rates (%) of trajectory search with GPT-4o-mini and GPT-4o as policy on WebArena-
+Lite. * Results reported from the WebShepherd (Chae et al., 2025). ∆ is relative to the w/o Trajectory
+Search baseline. Our WebArbiter consistently achieves the highest gains across both policy models.
+
+    Policy         WebPRM                   Shopping    CMS     Reddit   GitLab   MAP     Avg.      ∆
+                                        *
+                   w/o Trajectory Search     21.74      22.86   19.05    34.38    19.35   23.48     –
+    GPT-4o-mini    GPT-4o-mini               24.44      22.86   26.32    33.33    15.38   24.47   +0.99
+                   WebShepherd-8B*           26.09      45.71   23.81    40.62    35.48   34.34   +10.86
+                   ⋆ WebArbiter-7B           37.78      42.86   36.84    46.67    38.46   40.52   +17.04
+                   w/o Trajectory Search*    23.91      31.43   28.57    56.25    19.35   31.90     –
+    GPT-4o         GPT-4o-mini               26.67      37.14   42.11    40.00    19.23   33.03   +1.13
+                   WebShepherd-8B*           30.43      42.86   47.62    46.88    35.48   40.65   +8.75
+                   ⋆ WebArbiter-7B           44.44      42.86   52.63    56.67    38.46   47.01   +15.11
+
+
+
+management, closely reflecting real-world web activities. Performance is measured with Success
+Rate. Following WebShepherd (Chae et al., 2025), we adopt a Best-of-N sampling strategy: the
+policy model generates N = 5 candidate actions for each step, and WebArbiter selects the most
+promising one through a Knockout Tournament mechanism (Guo et al., 2025b). We evaluate two
+policies, GPT-4o-mini (OpenAI, 2024a) and GPT-4o (OpenAI, 2024b).
+
+
+5.2.2        D OWNSTREAM A NALYSIS ACROSS D OMAINS
+
+As shown in Tab. 5, WebArbiter achieves substantial average improvements under both policy models,
+significantly outperforming all baselines. These gains stem from two main factors. First, reasoning
+mitigates spurious correlations that often mislead WebPRMs in domains such as Shopping and
+Reddit. The improvements on Shopping are particularly pronounced, as these tasks require dense
+semantic retrieval and inference: stronger policies can propose more promising candidate actions,
+and WebArbiter’s structured reward modeling further amplifies these advantages. Second, in GitLab,
+tasks frequently admit multiple equivalent paths. WebShepherd is brittle under such variability,
+whereas WebArbiter reasons over historical trajectories and the current state to evaluate action
+validity, enabling stronger generalization in dynamic workflows. We provide qualitative case studies
+in Appendix I to further illustrate these failure modes of checklist-based supervision. MAP presents a
+distinct pattern: tasks primarily involve information retrieval over OpenStreetMap, where success
+hinges on the semantic precision of search queries. Naïve reward signals fail to assess whether
+a query targets the intended geographic entity, while WebArbiter nearly doubles the baseline by
+reasoning over query-task alignment. By contrast, CMS exhibits a more template-driven structure,
+where actions closely follow standardized patterns. In such settings, checklist-based supervision
+remains comparatively effective, which narrows the relative performance gap. Overall, WebArbiter’s
+reasoning-first design consistently provides robust, interpretable, and scalable supervision across
+diverse domains.
+
+
+
+6      C ONCLUSION
+
+We presented WebArbiter, a reasoning-first, principle-inducing process reward model that frames
+reward modeling as structured text generation and produces auditable step-level judgments with ratio-
+nales. Through reasoning distillation and RL, WebArbiter converts superficial correlations into robust,
+progress-aware signals that verify task advancement, yield consistent step-level judgments across
+trajectories, and generalize across dynamic web environments. To support systematic evaluation, we
+released W EB PRMB ENCH, the first comprehensive evaluation benchmark spanning diverse envi-
+ronments for WebPRMs in web navigation, covering four domains with diverse tasks and step-level
+preference annotations. Experiments demonstrate SOTA performance on W EB PRMB ENCH and
+improvements in reward-guided trajectory search on WebArena-Lite, establishing principle-guided
+reasoning WebPRMs as a robust and interpretable foundation for scalable web agents.
+
+
+                                                       10
+Published as a conference paper at ICLR 2026
+
+
+
+
+R EFERENCES
+Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ahmad, Ilge Akkaya, Florencia Leoni Aleman,
+  Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anadkat, et al. Gpt-4 technical report.
+  arXiv preprint arXiv:2303.08774, 2023.
+Adept. Act-1: Transformer for actions. adept.ai/blog/act-1/ , 2022.
+Anthropic. Introducing computer use, a new claude 3.5 sonnet, and claude 3.5 haiku.
+  anthropic.com/news/3-5-models-and-computer-use, 2024a.
+Anthropic. Introducing computer use, a new claude 3.5 sonnet, and claude 3.5 haiku. https:
+ //www.anthropic.com/news/3-5-models-and-computer-use, October 2024b.
+Anthropic. Claude 3.7 sonnet and claude code. anthropic.com/news/claude-3-7-sonnet,
+  2025.
+Léo Boisvert, Megh Thakkar, Maxime Gasse, Massimo Caccia, Thibault Le Sellier De Chezelles,
+  Quentin Cappart, Nicolas Chapados, Alexandre Lacoste, and Alexandre Drouin. Workarena++:
+  Towards compositional planning and reasoning-based common knowledge work tasks, 2025. URL
+  https://arxiv.org/abs/2407.05291.
+Hyungjoo Chae, Sunghwan Kim, Junhee Cho, Seungone Kim, Seungjun Moon, Gyeom Hwangbo,
+  Dongha Lim, Minjin Kim, Yeonjun Hwang, Minju Gwak, Dongwook Choi, Minseok Kang,
+  Gwanhoon Im, ByeongUng Cho, Hyojun Kim, Jun Hee Han, Taeyoon Kwon, Minju Kim, Beong
+ woo Kwak, Dongjin Kang, and Jinyoung Yeo. Web-shepherd: Advancing prms for reinforcing
+ web agents, 2025. URL https://arxiv.org/abs/2505.15277.
+Xiusi Chen, Gaotang Li, Ziqi Wang, Bowen Jin, Cheng Qian, Yu Wang, Hongru Wang, Yu Zhang,
+  Denghui Zhang, Tong Zhang, Hanghang Tong, and Heng Ji. Rm-r1: Reward modeling as reasoning,
+  2025. URL https://arxiv.org/abs/2505.02387.
+Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen Sachdeva, Inderjit
+  Dhillon, Marcel Blistein, Ori Ram, Dan Zhang, Evan Rosen, et al. Gemini 2.5: Pushing the frontier
+ with advanced reasoning, multimodality, long context, and next generation agentic capabilities.
+  arXiv preprint arXiv:2507.06261, 2025.
+Xiang Deng, Yu Gu, Boyuan Zheng, Shijie Chen, Sam Stevens, Boshi Wang, Huan Sun, and Yu Su.
+  Mind2web: Towards a generalist agent for the web. Advances in Neural Information Processing
+  Systems, 36:28091–28114, 2023.
+Alexandre Drouin, Maxime Gasse, Massimo Caccia, Issam H. Laradji, Manuel Del Verme, Tom
+  Marty, Léo Boisvert, Megh Thakkar, Quentin Cappart, David Vazquez, Nicolas Chapados, and
+  Alexandre Lacoste. Workarena: How capable are web agents at solving common knowledge work
+  tasks?, 2024. URL https://arxiv.org/abs/2403.07718.
+Yao Fu, Dong-Ki Kim, Jaekyeom Kim, Sungryull Sohn, Lajanugen Logeswaran, Kyunghoon Bae,
+  and Honglak Lee. Autoguide: Automated generation and selection of state-aware guidelines for
+  large language model agents. arXiv preprint arXiv:2403.08978, 2024.
+Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu Zhang, Runxin Xu, Qihao Zhu,
+  Shirong Ma, Peiyi Wang, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning capability in llms
+  via reinforcement learning. arXiv preprint arXiv:2501.12948, 2025a.
+Jiaxin Guo, Zewen Chi, Li Dong, Qingxiu Dong, Xun Wu, Shaohan Huang, and Furu Wei. Reward
+   reasoning model, 2025b. URL https://arxiv.org/abs/2505.14674.
+Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang,
+  Weizhu Chen, et al. Lora: Low-rank adaptation of large language models. ICLR, 1(2):3, 2022.
+Xu Huang, Weiwen Liu, Xiaolong Chen, Xingmei Wang, Hao Wang, Defu Lian, Yasheng Wang,
+  Ruiming Tang, and Enhong Chen. Understanding the planning of llm agents: A survey, 2024.
+  URL https://arxiv.org/abs/2402.02716.
+
+
+                                               11
+Published as a conference paper at ICLR 2026
+
+
+
+
+Geunwoo Kim, Pierre Baldi, and Stephen McAleer. Language models can solve computer tasks.
+ Advances in Neural Information Processing Systems, 36, 2024.
+
+Jing Yu Koh, Stephen McAleer, Daniel Fried, and Ruslan Salakhutdinov. Tree search for language
+   model agents. arXiv preprint arXiv:2407.01476, 2024.
+
+Jing Yu Koh, Stephen McAleer, Daniel Fried, and Ruslan Salakhutdinov. Tree search for language
+   model agents, 2025. URL https://arxiv.org/abs/2407.01476.
+
+Manling Li, Shiyu Zhao, Qineng Wang, Kangrui Wang, Yu Zhou, Sanjana Srivastava, Cem Gokmen,
+ Tony Lee, Erran Li Li, Ruohan Zhang, et al. Embodied agent interface: Benchmarking llms for
+ embodied decision making. Advances in Neural Information Processing Systems, 37:100428–
+ 100534, 2024.
+
+Hunter Lightman, Vineet Kosaraju, Yuri Burda, Harrison Edwards, Bowen Baker, Teddy Lee, Jan
+  Leike, John Schulman, Ilya Sutskever, and Karl Cobbe. Let’s verify step by step. In The Twelfth
+ International Conference on Learning Representations, 2023.
+
+Chris Yuhao Liu, Liang Zeng, Jiacai Liu, Rui Yan, Jujie He, Chaojie Wang, Shuicheng Yan, Yang
+  Liu, and Yahui Zhou. Skywork-reward: Bag of tricks for reward modeling in llms, 2024a. URL
+  https://arxiv.org/abs/2410.18451.
+
+Xiao Liu, Tianjie Zhang, Yu Gu, Iat Long Iong, Yifan Xu, Xixuan Song, Shudan Zhang, Hanyu Lai,
+  Xinyi Liu, Hanlin Zhao, Jiadai Sun, Xinyue Yang, Yu Yang, Zehan Qi, Shuntian Yao, Xueqiao
+  Sun, Siyi Cheng, Qinkai Zheng, Hao Yu, Hanchen Zhang, Wenyi Hong, Ming Ding, Lihang Pan,
+  Xiaotao Gu, Aohan Zeng, Zhengxiao Du, Chan Hee Song, Yu Su, Yuxiao Dong, and Jie Tang.
+  Visualagentbench: Towards large multimodal models as visual foundation agents, 2024b. URL
+  https://arxiv.org/abs/2408.06327.
+
+Yantao Liu, Zijun Yao, Rui Min, Yixin Cao, Lei Hou, and Juanzi Li. Pairjudge rm: Perform best-of-n
+  sampling with knockout tournament, 2025. URL https://arxiv.org/abs/2501.13007.
+
+Xing Han Lù, Amirhossein Kazemnejad, Nicholas Meade, Arkil Patel, Dongchan Shin, Alejandra
+  Zambrano, Karolina Stańczak, Peter Shaw, Christopher J. Pal, and Siva Reddy. Agentrewardbench:
+  Evaluating automatic evaluations of web agent trajectories, 2025. URL https://arxiv.org/
+  abs/2504.08942.
+
+Kaixin Ma, Hongming Zhang, Hongwei Wang, Xiaoman Pan, and Dong Yu. Laser: Llm agent with
+  state-space exploration for web navigation. arXiv preprint arXiv:2309.08172, 2023.
+
+Dakota Mahan, Duy Van Phung, Rafael Rafailov, Chase Blagden, Nathan Lile, Louis Castricato,
+  Jan-Philipp Fränken, Chelsea Finn, and Alon Albalak. Generative reward models, 2024. URL
+  https://arxiv.org/abs/2410.12832.
+
+Meta. Introducing meta llama 3: The most capable openly available llm to date.
+ ai.meta.com/blog/meta-llama-3/, 2024.
+
+Bingchen Miao, Yang Wu, Minghe Gao, Qifan Yu, Wendong Bu, Wenqiao Zhang, Yunfei Li,
+  Siliang Tang, Tat-Seng Chua, and Juncheng Li. Boosting virtual agent learning and reasoning:
+  A step-wise, multi-dimensional, and generalist reward model with benchmark, 2025. URL
+  https://arxiv.org/abs/2503.18665.
+
+OpenAI. Gpt-4o mini: advancing cost-efficient intelligence. openai.com/gpt-4o-mini,
+  2024a.
+
+OpenAI. Gpt-4o. platform.openai.com/gpt-4o, 2024b.
+
+OpenAI. Introducing operator. openai.com/introducing-operator, 2025a.
+
+OpenAI. Gpt-5 is here. openai.com/gpt-5, 2025b.
+
+
+                                               12
+Published as a conference paper at ICLR 2026
+
+
+
+
+Long Ouyang, Jeff Wu, Xu Jiang, Diogo Almeida, Carroll L. Wainwright, Pamela Mishkin, Chong
+  Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, John Schulman, Jacob Hilton, Fraser Kelton,
+  Luke Miller, Maddie Simens, Amanda Askell, Peter Welinder, Paul Christiano, Jan Leike, and
+  Ryan Lowe. Training language models to follow instructions with human feedback, 2022. URL
+  https://arxiv.org/abs/2203.02155.
+Jiayi Pan, Yichi Zhang, Nicholas Tomlin, Yifei Zhou, Sergey Levine, and Alane Suhr. Autonomous
+   evaluation and refinement of digital agents. arXiv preprint arXiv:2404.06474, 2024.
+Junsoo Park, Seungyeon Jwa, Meiying Ren, Daeyoung Kim, and Sanghyuk Choi. Offsetbias:
+  Leveraging debiased data for tuning evaluators, 2024. URL https://arxiv.org/abs/
+  2407.06551.
+Sundar   Pichai  and   Demis   Hassabis.                              Gemini       2.5     flash.
+  deepmind.google/models/gemini/flash, 2025.
+Archiki Prasad, Alexander Koller, Mareike Hartmann, Peter Clark, Ashish Sabharwal, Mohit Bansal,
+  and Tushar Khot. Adapt: As-needed decomposition and planning with language models. arXiv
+  preprint arXiv:2311.05772, 2023.
+Zehan Qi, Xiao Liu, Iat Long Iong, Hanyu Lai, Xueqiao Sun, Wenyi Zhao, Yu Yang, Xinyue
+  Yang, Jiadai Sun, Shuntian Yao, Tianjie Zhang, Wei Xu, Jie Tang, and Yuxiao Dong. Webrl:
+  Training llm web agents via self-evolving online curriculum reinforcement learning, 2025. URL
+  https://arxiv.org/abs/2411.02337.
+Qwen, :, An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan
+ Li, Dayiheng Liu, Fei Huang, Haoran Wei, Huan Lin, Jian Yang, Jianhong Tu, Jianwei Zhang,
+ Jianxin Yang, Jiaxi Yang, Jingren Zhou, Junyang Lin, Kai Dang, Keming Lu, Keqin Bao, Kexin
+ Yang, Le Yu, Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui Men, Runji Lin, Tianhao Li, Tianyi
+ Tang, Tingyu Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yu Wan,
+ Yuqiong Liu, Zeyu Cui, Zhenru Zhang, and Zihan Qiu. Qwen2.5 technical report, 2025. URL
+ https://arxiv.org/abs/2412.15115.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang,
+  Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. Deepseekmath: Pushing the limits of
+  mathematical reasoning in open language models, 2024. URL https://arxiv.org/abs/
+  2402.03300.
+Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng,
+  Haibin Lin, and Chuan Wu. Hybridflow: A flexible and efficient rlhf framework. arXiv preprint
+  arXiv: 2409.19256, 2024.
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion:
+  Language agents with verbal reinforcement learning. Advances in Neural Information Processing
+  Systems, 36, 2024.
+Paloma Sodhi, S. R. K. Branavan, Yoav Artzi, and Ryan McDonald. Step: Stacked llm policies for
+  web actions, 2024.
+Haotian Sun, Yuchen Zhuang, Lingkai Kong, Bo Dai, and Chao Zhang. Adaplanner: Adaptive
+  planning from feedback with language models. Advances in Neural Information Processing
+  Systems, 36, 2024.
+Heyi Tao, Sethuraman TV, Michal Shlapentokh-Rothman, Derek Hoiem, and Heng Ji. Webwise:
+ Web interface control and sequential exploration with large language models. arXiv preprint
+  arXiv:2310.16042, 2023.
+Jonathan Uesato, Nate Kushman, Ramana Kumar, Francis Song, Noah Siegel, Lisa Wang, Antonia
+  Creswell, Geoffrey Irving, and Irina Higgins. Solving math word problems with process-and
+  outcome-based feedback. arXiv preprint arXiv:2211.14275, 2022.
+Peiyi Wang, Lei Li, Zhihong Shao, RX Xu, Damai Dai, Yifei Li, Deli Chen, Yu Wu, and Zhifang Sui.
+  Math-shepherd: Verify and reinforce llms step-by-step without human annotations. arXiv preprint
+  arXiv:2312.08935, 2023a.
+
+
+                                               13
+Published as a conference paper at ICLR 2026
+
+
+
+
+Tianlu Wang, Ilia Kulikov, Olga Golovneva, Ping Yu, Weizhe Yuan, Jane Dwivedi-Yu,
+  Richard Yuanzhe Pang, Maryam Fazel-Zarandi, Jason Weston, and Xian Li. Self-taught evaluators,
+  2024a. URL https://arxiv.org/abs/2408.02666.
+Zhilin Wang, Yi Dong, Jiaqi Zeng, Virginia Adams, Makesh Narsimhan Sreedhar, Daniel Egert,
+  Olivier Delalleau, Jane Polak Scowcroft, Neel Kant, Aidan Swope, and Oleksii Kuchaiev. Helpsteer:
+  Multi-attribute helpfulness dataset for steerlm, 2023b. URL https://arxiv.org/abs/
+  2311.09528.
+Zhilin Wang, Yi Dong, Olivier Delalleau, Jiaqi Zeng, Gerald Shen, Daniel Egert, Jimmy J. Zhang,
+  Makesh Narsimhan Sreedhar, and Oleksii Kuchaiev. Helpsteer2: Open-source dataset for training
+  top-performing reward models, 2024b. URL https://arxiv.org/abs/2406.08673.
+Zhepei Wei, Wenlin Yao, Yao Liu, Weizhi Zhang, Qin Lu, Liang Qiu, Changlong Yu, Puyang Xu,
+  Chao Zhang, Bing Yin, Hyokun Yun, and Lihong Li. Webagent-r1: Training web agents via
+  end-to-end multi-turn reinforcement learning, 2025. URL https://arxiv.org/abs/2505.
+  16421.
+Tianhao Wu, Weizhe Yuan, Olga Golovneva, Jing Xu, Yuandong Tian, Jiantao Jiao, Jason Weston,
+  and Sainbayar Sukhbaatar. Meta-rewarding language models: Self-improving alignment with
+  llm-as-a-meta-judge, 2024. URL https://arxiv.org/abs/2407.19594.
+Zhiheng Xi, Yiwen Ding, Wenxiang Chen, Boyang Hong, Honglin Guo, Junzhe Wang, Dingwen
+  Yang, Chenyang Liao, Xin Guo, Wei He, et al. Agentgym: Evolving large language model-based
+  agents across diverse environments. arXiv preprint arXiv:2406.04151, 2024.
+An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang
+  Gao, Chengen Huang, Chenxu Lv, Chujie Zheng, Dayiheng Liu, Fan Zhou, Fei Huang, Feng Hu,
+  Hao Ge, Haoran Wei, Huan Lin, Jialong Tang, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin
+ Yang, Jiaxi Yang, Jing Zhou, Jingren Zhou, Junyang Lin, Kai Dang, Keqin Bao, Kexin Yang,
+  Le Yu, Lianghao Deng, Mei Li, Mingfeng Xue, Mingze Li, Pei Zhang, Peng Wang, Qin Zhu, Rui
+  Men, Ruize Gao, Shixuan Liu, Shuang Luo, Tianhao Li, Tianyi Tang, Wenbiao Yin, Xingzhang
+  Ren, Xinyu Wang, Xinyu Zhang, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yinger
+  Zhang, Yu Wan, Yuqiong Liu, Zekun Wang, Zeyu Cui, Zhenru Zhang, Zhipeng Zhou, and Zihan
+  Qiu. Qwen3 technical report, 2025. URL https://arxiv.org/abs/2505.09388.
+Ziyi Ye, Xiangsheng Li, Qiuchi Li, Qingyao Ai, Yujia Zhou, Wei Shen, Dong Yan, and Yiqun Liu.
+  Learning llm-as-a-judge for preference alignment. In The Thirteenth International Conference on
+  Learning Representations, 2025.
+Ori Yoran, Samuel Joseph Amouyal, Chaitanya Malaviya, Ben Bogin, Ofir Press, and Jonathan
+  Berant. Assistantbench: Can web agents solve realistic and time-consuming tasks?, 2024. URL
+  https://arxiv.org/abs/2407.15711.
+Lunjun Zhang, Arian Hosseini, Hritik Bansal, Mehran Kazemi, Aviral Kumar, and Rishabh Agarwal.
+  Generative verifiers: Reward modeling as next-token prediction. arXiv preprint arXiv:2408.15240,
+  2024.
+Yao Zhang, Chenyang Lin, Shijie Tang, Haokun Chen, Shijie Zhou, Yunpu Ma, and Volker Tresp.
+  Swarmagentic: Towards fully automated agentic system generation via swarm intelligence. arXiv
+  preprint arXiv:2506.15672, 2025a.
+Yao Zhang, Zijian Ma, Yunpu Ma, Zhen Han, Yu Wu, and Volker Tresp. Webpilot: A versatile and
+  autonomous multi-agent system for web task execution with strategic exploration. In Proceedings
+  of the AAAI Conference on Artificial Intelligence, volume 39, pp. 23378–23386, 2025b.
+Yao Zhang, Yu Wu, Haowei Zhang, Weiguo Li, Haokun Chen, Jingpei Wu, Guohao Li, Zhen Han,
+  and Volker Tresp. Groundedprm: Tree-guided and fidelity-aware process reward modeling for
+  step-level reasoning, 2025c. URL https://arxiv.org/abs/2510.14942.
+Zhenru Zhang, Chujie Zheng, Yangzhen Wu, Beichen Zhang, Runji Lin, Bowen Yu, Dayiheng Liu,
+  Jingren Zhou, and Junyang Lin. The lessons of developing process reward models in mathematical
+  reasoning. arXiv preprint arXiv:2501.07301, 2025d.
+
+
+                                               14
+Published as a conference paper at ICLR 2026
+
+
+
+
+Longtao Zheng, Rundong Wang, Xinrun Wang, and Bo An. Synapse: Trajectory-as-exemplar
+  prompting with memory for computer control. In The Twelfth International Conference on
+  Learning Representations, 2023.
+Yaowei Zheng, Richong Zhang, Junhao Zhang, Yanhan Ye, Zheyan Luo, Zhangchi Feng, and
+  Yongqiang Ma. Llamafactory: Unified efficient fine-tuning of 100+ language models. In Pro-
+  ceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 3:
+  System Demonstrations), Bangkok, Thailand, 2024. Association for Computational Linguistics.
+  URL http://arxiv.org/abs/2403.13372.
+Enyu Zhou, Guodong Zheng, Binghai Wang, Zhiheng Xi, Shihan Dou, Rong Bao, Wei Shen,
+  Limao Xiong, Jessica Fan, Yurong Mou, Rui Zheng, Tao Gui, Qi Zhang, and Xuanjing Huang.
+  Rmb: Comprehensively benchmarking reward models in llm alignment, 2025. URL https:
+  //arxiv.org/abs/2410.09893.
+Shuyan Zhou, Frank F Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng,
+  Tianyue Ou, Yonatan Bisk, Daniel Fried, et al. Webarena: A realistic web environment for building
+  autonomous agents. arXiv preprint arXiv:2307.13854, 2023.
+Shuyan Zhou, Frank F. Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng,
+  Tianyue Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham Neubig. Webarena: A realistic
+  web environment for building autonomous agents, 2024. URL https://arxiv.org/abs/
+  2307.13854.
+
+
+
+
+                                                15
+Contents
+1   Introduction                                                                                    2
+
+2   Related Work                                                                                    3
+    2.1 LLM-Based Autonomous Web Agents . . . . . . . . . . . . . . . . . . . . . . . .             3
+    2.2 Reward Models in Reasoning and Web Tasks . . . . . . . . . . . . . . . . . . . .            3
+
+3   Methodology                                                                                     3
+    3.1 Background . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .      4
+    3.2 Training Dataset Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . .       4
+    3.3 WebArbiter: a Principle-Inducing Reasoning Process Reward Model . . . . . . . .             4
+        3.3.1 Training Overview . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .         5
+        3.3.2 Stage 1: Reasoning Distillation . . . . . . . . . . . . . . . . . . . . . . .         5
+        3.3.3 Stage 2: Reinforcement Learning . . . . . . . . . . . . . . . . . . . . . .           5
+
+4 W EB PRMB ENCH                                                                                   6
+  4.1 Benchmark Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .         6
+  4.2 Evaluation Protocol . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .      6
+
+5   Experiments                                                                                     7
+    5.1 W EB PRMB ENCH . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .        7
+        5.1.1 Experimental Setup . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .        7
+        5.1.2 Main Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .        8
+        5.1.3 Analysis of Training Design . . . . . . . . . . . . . . . . . . . . . . . . .         8
+    5.2 Reward-Guided Trajectory Search . . . . . . . . . . . . . . . . . . . . . . . . . .         9
+        5.2.1 Experimental Setup and Implementations . . . . . . . . . . . . . . . . . .            9
+        5.2.2 Downstream Analysis across Domains . . . . . . . . . . . . . . . . . . . .           10
+
+6   Conclusion                                                                                     10
+
+A Notation Summary                                                                                 17
+
+B Example of Preference Dataset                                                                    17
+
+C Training Details                                                                                 18
+
+D Prompt Repository                                                                                18
+
+E Benchmark Construction                                                                           19
+  E.1 Preference Pair Construction . . . . . . . . . . . . . . . . . . . . . . . . . . . . .       19
+  E.2 Dataset Composition and Statistics . . . . . . . . . . . . . . . . . . . . . . . . . .       20
+
+F Analysis of BoN Acc vs. Pairwise Acc Evaluation                                                  21
+
+G Generalization Across Backbone Families                                                          22
+
+H Inference-Time Scaling                                                                           22
+
+I   Case Study: WebArbiter vs. WebShepherd                                                         23
+    I.1 Milestone Creation under Multiple Equivalent Paths . . . . . . . . . . . . . . . . .       23
+    I.2 Merge Request Identification under Ambiguous Context . . . . . . . . . . . . . .           23
+
+J   Failure Case Analysis                                                                          24
+    J.1 Safe-action Bias . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .   24
+    J.2 Element Reference Hallucination . . . . . . . . . . . . . . . . . . . . . . . . . . .      24
+
+
+
+
+                                                 16
+Published as a conference paper at ICLR 2026
+
+
+
+
+A    N OTATION S UMMARY
+For clarity, we summarize the main notations used throughout this paper:
+
+       • E: web environment, defined by state space S, action space A, and observation space O.
+       • T : state transition function T : S × A → S.
+       • I: task instruction.
+       • sp , op , ap : state, observation, and action at step p.
+       • cp : reasoning trace associated with action ap .
+       • c<p : reasoning traces of all previously executed actions.
+       • τ = (a1 , . . . , aP ): trajectory of length P .
+       • j = (j1 , . . . , jL ): structured justification of length L, consisting of explicit reasoning and a
+         final verdict.
+       • πθ : WebArbiter model parameterized by θ.
+       • ŷ: predicted preference verdict.
+       • DTrain , DSFT , DRL : training datasets for supervised distillation and RL.
+       • DBench : evaluation dataset for W EB PRMB ENCH.
+       • a+ : action from a successful trajectory (positive label).
+       • a− or a−q : rejected action (q = 1, . . . , Q).
+       • Q: number of distractors in W EB PRMB ENCH (set to 4).
+       • M : dataset size (training or evaluation).
+       • R(x, ŷ): verifiable reward signal.
+
+B    E XAMPLE OF P REFERENCE DATASET
+To illustrate the construction of a preference pair, consider a task instruction:
+
+       • Instruction I: “Find the 2026 conference submission page on the ICLR website.‘’
+       • Current observation op : [356] banner ’header’, role=’banner’ [359] link ’Home’ [380]
+         button ’Select Year (2026)’ [386] button ’Dates’ [391] button ’Calls’ [396] button ’Guides’
+         [401] button ’Organization’ [403] heading ’ICLR 2026’
+       • History (a<p , c<p ):
+           – a1 : Search "ICLR", c1 : “I need to find the official ICLR website first. Let me search
+              for ’ICLR’ to locate it.‘’
+           – a2 : Click link "ICLR homepage", c2 : “I can see the ICLR official website link in the
+              search results. Clicking on it will take me to the ICLR homepage where I can find the
+              conference submission information.‘’
+       • Candidate actions and reasoning traces:
+           – (a1p , c1p ): Click link "Call for Papers" ; c1p : “I can see a ’Call for Papers’ link on the
+              ICLR homepage. This link would likely lead to the submission details page, which
+              should contain information about the 2026 conference submission process that I’m
+              looking for.‘’
+           – (a2p , c2p ): Click "About" link; c2p : “I can see an ’About’ link on the ICLR homepage.
+              Since I need to find the 2026 conference submission page, the ’About’ section might
+              contain conference overview information including links to submission details or
+              important dates for the 2026 conference.‘’
+       • Label y: a1p is preferred.
+
+This example is represented in the dataset as:
+                            (I, op , a<p , c<p , (a1p , c1p ), (a2p , c2p ), y = a1p ).
+
+
+                                                       17
+Published as a conference paper at ICLR 2026
+
+
+
+
+C    T RAINING D ETAILS
+
+All training is conducted on 8 NVIDIA A100-80GB GPUs with fixed random seeds. Our training
+framework is based on LLama-Factory (Zheng et al., 2024) and VERL (Sheng et al., 2024). In
+addition to the Qwen2.5 (Qwen et al., 2025) backbones used in the main experiments, we also train
+WebArbiter on Qwen3 (Yang et al., 2025) backbones (4B and 8B); results are reported in Appendix G.
+
+Distillation Stage.       For Qwen2.5 backbones (3B and 7B), we use a learning rate of 8e-4
+with LoRA rank 128. For Qwen3-4B, the learning rate is 1e-3 with LoRA rank 96. For Qwen3-8B,
+the learning rate is 1e-3 with LoRA rank 64 and a reduced batch size of 64. All variants use a cosine
+learning rate scheduler with a warmup ratio of 0.1 and a maximum sequence length of 8,192 tokens.
+Models are trained for 5 epochs.
+
+RLVR Stage. We employ the VERL framework for GRPO training. For Qwen2.5 back-
+bones, the learning rate is set to 7e-6 (7B) and 9e-6 (3B). For Qwen3 backbones (4B and 8B), the
+learning rate is 1e-5. The training uses a fixed batch size of 512 with a mini-batch size of 128, and
+adopts Fully Sharded Data Parallel (FSDP) for enhanced memory efficiency. For rollout generation,
+we deploy vLLM with tensor parallelism of 4 and GPU memory utilization limited to 0.4. Response
+sampling uses standard parameters (temperature=1.0, top-p=1.0). The rollout group size is G = 7
+for Qwen2.5 backbones and G = 12 for Qwen3 backbones. We apply KL regularization with a
+coefficient of 1.0 × 10−3 and a clip ratio of 0.2. The maximum input sequence length is 8,192 tokens,
+and the maximum response length is 4,096 tokens.
+
+
+D    P ROMPT R EPOSITORY
+
+    WebArbiter
+
+    You are a skilled expert at evaluating assistant responses. You
+        should evaluate given responses based on the given judging
+        criteria.\n Given the context of the conversation and two
+        responses from the Assistant, you need to determine the better
+        response. Provide an overall comprehensive comparison upon them.
+    #### Intent ####
+    {intent}
+    #### AXTREE ####
+    Note: [bid] is the unique alpha-numeric identifier at the
+        beginning of lines for each element in the AXTree. Always use
+        bid to refer to elements in your actions.
+    {observation}
+    #### Trajectory ####
+    Note: The trajectory contains the sequence of previous actions and
+        their corresponding thoughts. Each entry reflects the agent’s
+        internal reasoning (‘thought‘) and the concrete operation it
+        performed (‘action‘).
+    {trajectory}
+    #### start url ####
+    {start_url}
+    #### current url ####
+    The URL provides clues about the user’s position in the
+        application flow. Use both the path and query parameters to
+        infer page type (e.g., homepage, search results, product
+        detail, cart, checkout).
+    {current_url}
+    #### Assistant Responses ####
+    [The Begin of Response 1]
+    THOUGHT:
+    {thought1}
+    ACTION:
+    {action1}
+
+
+
+                                                18
+Published as a conference paper at ICLR 2026
+
+
+
+
+      [The End of Response 1]
+      [The Begin of Response 2]
+      THOUGHT:
+      {thought2}
+      ACTION:
+      {action2}
+      [The End of Response 2]
+      ### Output Instructions ###
+      Format your output strictly using the following XML-style tags:
+      <State>Summarize the current state based on the URL, AXTree, and
+          previous actions. Include what page the user is currently on,
+          and what relevant UI elements or information are
+          visible.</State>
+      <Criteria>Other potential criteria specific to the query and the
+          context, and the weights of each criteria.</Criteria>
+      <Analysis>Compare Response 1 and Response 2 in detail according to
+          the <State> and <Criteria>.</Analysis>
+      <Answer>Response 1 or Response 2</Answer>
+      Rules for <Answer>:
+      - If Response 1 is better, output exactly: <Answer>Response
+          1</Answer>
+      - If Response 2 is better, output exactly: <Answer>Response
+          2</Answer>
+      Important Notes:
+      - Be objective and base your evaluation strictly on the content of
+          the responses.
+      - Do not let the response order, length bias your judgment.
+
+
+
+
+E     B ENCHMARK C ONSTRUCTION
+
+E.1    P REFERENCE PAIR C ONSTRUCTION
+
+Positive samples. We construct W EB PRMB ENCH using the successful trajectories from AGEN -
+T R EWARD B ENCH , a human-verified evaluation suite that aggregates over a thousand trajectories
+generated by multiple LLM-based web agents across diverse real-world environments. Each trajec-
+tory in AGENT R EWARD B ENCH is annotated for success and execution quality by expert annotators,
+providing a reliable source of environment-grounded optimal behavior. From this dataset, we select
+only those trajectories that complete each task with the minimum number of steps. Each trajectory is
+independently reviewed by annotators to ensure monotonic progress and to verify that no redundant
+or detour actions are present. When deviations are identified, annotators revise the trajectory to
+recover the shortest valid execution path consistent with successful task completion. For consistency,
+missing reasoning traces are completed to ensure that every state–action pair is paired with a coherent
+rationale. The resulting actions from these validated minimal-step trajectories serve as positive labels,
+reflecting actions empirically verified to succeed in the real web environment.
+
+Negative samples. For each state, we sample four alternative actions and their associated reasoning
+from a diverse ensemble of policy models, covering both open-source and proprietary LLMs. The
+pool includes high-capacity instruction-tuned models such as Qwen2.5-7B / 72B-Instruct (Qwen
+et al., 2025), Llama-3.3-8B / 70B-Instruct (Meta, 2024), as well as frontier commercial models
+including GPT-4o / 4o-mini (OpenAI, 2024a;b), Claude-3.5-Haiku / Claude-3.7-Sonnet (Anthropic,
+2024b; 2025), and Gemini-2.5-Flash / Gemini-2.5-Pro (Comanici et al., 2025). This ensures that
+alternative actions exhibit broad stylistic and policy diversity rather than reflecting any single model’s
+reasoning behavior. Since alternative actions may still succeed under certain web interfaces, we
+apply a rule-based filtering procedure to remove actions that remain potentially valid. We retain
+only actions that are clearly invalid or non-progressing, ensuring that negative samples correspond
+to failures under the actual environment dynamics rather than differences in reasoning style. To
+ensure consistency and avoid false negatives, the filtered actions are manually reviewed, and any
+remaining actions that appear potentially valid are discarded. If more than four valid rejected actions
+
+
+                                                   19
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                            Table 6: W EB PRMB ENCH Website Visit Counts
+
+            Domain                                    #       Domain                           #    Domain                  #
+            service-now.com                        212        wa-openstreetmap-xl-1          48     wa-forum-xl-2           38
+            wa-gitlab-xl-1                          23        wa-shopping-admin-xl-1         21     google.com              17
+            wa-openstreetmap-xl-2                   17        wa-shopping-admin-xl-2         16     ryanair.com             12
+            wa-forum-xl-1                           12        wa-shopping-xl-2               11     last.fm                 10
+            delta.com                                9        duckduckgo.com                  8     wa-gitlab-xl-2           8
+            redbox.monster                           7        target.com                      7     united.com               7
+            wa-shopping-xl-1                         7        kohls.com                       6     soundcloud.com           6
+            spothero.com                             6        yellowpages.com                 6     amctheatres.com          5
+            exploretock.com                          5        qatarairways.com                5     aa.com                   4
+            foxsports.com                            4        ikea.com                        4     kayak.com                4
+            marriott.com                             4        rentalcars.com                  4     sixflags.com             4
+            travelzoo.com                            4        yelp.com                        4     discogs.com              3
+            gamestop.com                             3        koa.com                         3     mta.info                 3
+            tesla.com                                3        cabelas.com                     2     rottentomatoes.com       2
+            extremeweatherwatch.com                  1
+                       Action Selection Patterns: Chosen vs. Rejected in WEBPRMBENCH
+                                                                                                                 Chosen
+                                       3735                                                                      Rejected
+                       80             (77.5%)
+                              808
+                            (70.3%)
+      Percentage (%)
+
+
+
+
+                       60
+
+
+                       40
+
+                                                  234
+                                                (20.3%)
+                       20
+                                                           401                                                      425
+                                                          (8.3%)
+                                                                      19    166             44     91          45 (8.8%)
+                                                                    (1.7%) (3.4%)         (3.8%) (1.9%)      (3.9%)
+                        0
+                              k
+
+
+
+
+                                                 fill
+
+
+
+
+                                                                      oll
+
+
+
+
+                                                                                             on
+
+
+
+
+                                                                                                             ers
+                            clic
+
+
+
+
+                                                                   scr
+
+
+
+
+                                                                                          pti
+
+
+
+
+                                                                                                          oth
+                                                                                      t_o
+                                                                                     ec
+                                                                                    sel
+
+
+
+
+                                       Figure 3: Action-type distribution in W EB PRMB ENCH.
+
+
+remain after filtering, we randomly sample a subset to maintain a consistent number of action pairs
+per instance. All rationales are truncated to a fixed length to reduce formatting noise while preserving
+semantic content.
+
+E.2           DATASET C OMPOSITION AND S TATISTICS
+
+The final benchmark consists of 1,150 step-level preference instances across four environments, each
+containing one environment-verified positive action and four negative alternatives.
+
+Website distribution. Tab. 6 summarizes the distribution of visited websites in W EB PRMB ENCH,
+highlighting the diversity and long-tailed nature of real-world web environments covered by the
+benchmark.
+
+Action-type distribution. Fig. 3 reports the action-type distributions of environment-verified
+positive actions and negative actions in W EB PRMB ENCH. In both sets, click and fill constitute
+the majority of actions, consistent with common interaction primitives in real-world web navigation.
+The distribution of rejected actions closely mirrors that of chosen actions, with only minor shifts in
+
+
+                                                                       20
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 7: Standard deviation of model scores under BoN and Pairwise evaluation across web environ-
+ments on W EB PRMB ENCH.
+
+                                                                          Std. deviation
+                                               Mind2Web-BoN                     0.149
+                                               Mind2Web-pairwise                0.060
+                                               WebArena-BoN                     0.153
+                                               WebArena-pairwise                0.081
+                                               AssistantBench-BoN               0.139
+                                               AssistantBench-pairwise          0.093
+                                               WorkArena-BoN                    0.173
+                                               WorkArena-pairwise               0.116
+
+                                             Mind2Web (r=0.936)                 WebArena (r=0.956)
+                                  100
+                                  90
+                                  80
+                                  70
+                                  60
+          Pairwise Accuracy (%)
+
+
+
+
+                                  50
+                                         AssistantBench (r=0.844)               WorkArena (r=0.843)
+                                  100
+                                  90
+                                  80
+                                  70
+                                  60
+                                  50
+                                        20      40     60      80          20       40     60     80
+                                                            BoN Accuracy (%)
+Figure 4: Correlation between BoN and Pairwise Acc across web benchmarks. Each scatter point
+corresponds to a PRM. We report the correlation coefficient r for each environment. While the two
+metrics are strongly correlated across all environments, BoN exhibits higher variance and provides
+finer-grained discrimination among models, particularly in complex web environments.
+
+
+relative proportions, indicating that negative actions are not dominated by rare or structurally distinct
+types but arise from the same high-frequency operations as successful actions. As a result, action-type
+identity alone provides no reliable signal for correctness. Effective discrimination, therefore, requires
+assessing whether an action advances task progress under the current state, rather than relying on
+action-type assumptions or global frequency-based heuristics.
+
+F    A NALYSIS OF BoN Acc VS . Pairwise Acc E VALUATION
+
+We analyze how BoN Acc and Pairwise Acc behave as evaluation metrics for WebPRMs on W EB PRM-
+B ENCH. This comparison is practically important because WebPRMs are commonly used to rank
+multiple candidate actions during agent execution, whereas Pairwise Acc only measures correctness
+on isolated preference pairs. In our benchmark, BoN Acc imposes a stricter evaluation criterion by
+requiring the correct action to outperform all distractors simultaneously, making it more representative
+of realistic multi-candidate decision-making scenarios.
+
+
+                                                                    21
+Published as a conference paper at ICLR 2026
+
+
+
+
+Table 8: Results on W EB PRMB ENCH with additional Qwen3 backbones. Models marked with ⋆
+are ours.
+
+                            Mind2Web           WebArena         AssistantBench       WorkArena             Avg.
+ Models
+                          Pairwise   BoN     Pairwise   BoN     Pairwise   BoN     Pairwise   BoN     Pairwise    BoN
+ 3~4B
+ WebShepherd-3B            87.50     65.21    68.16     41.29    66.67     46.67    50.00     21.23    68.08      43.60
+ ⋆ WebArbiter-3BQwen2.5    93.32     78.42    81.97     56.22    78.33     46.67    81.01     54.81    83.65      59.06
+ ⋆ WebArbiter-4BQwen3      98.55     94.73    83.21     61.19    92.50     83.33    76.68     50.96    87.73      72.55
+ 7~8B
+ WebShepherd-8B            86.66     73.69    68.33     43.88    55.92     30.00    54.56     25.53    64.34      43.28
+ ⋆ WebArbiter-7BQwen2.5    97.07     89.53    88.43     68.66    89.17     70.00    82.09     70.19    89.19      74.60
+ ⋆ WebArbiter-8BQwen3      98.33     94.09    86.92     67.16    92.50     80.00    86.66     65.38    91.10      76.66
+
+
+
+
+BoN Acc Provides Stronger Discriminative Power Across Environments. Tab. 7 reports the
+standard deviation of model scores under BoN and Pairwise Acc. Across all four environments, BoN
+Acc consistently exhibits higher variance than Pairwise Acc, indicating substantially less score com-
+pression and larger separation among models. This effect is particularly pronounced in WorkArena,
+where complex interaction dynamics and harder distractors amplify small weaknesses into measurable
+performance gaps. These results confirm that BoN Acc offers finer-grained discrimination among
+WebPRMs, especially in settings where robust multi-candidate judgment is required.
+
+
+BoN Acc and Pairwise Acc Are Consistent but Not Equivalent. Fig. 4 shows that BoN Acc and
+Pairwise Acc are strongly positively correlated across all environments. This indicates that the two
+metrics capture broadly aligned notions of WebPRM quality and induce similar overall ordering
+of models. However, the correlation strength varies across environments, reflecting differences in
+interaction structure and distractor difficulty.
+
+
+G    G ENERALIZATION ACROSS BACKBONE FAMILIES
+
+To verify that the proposed two-stage training pipeline is not tied to a specific model family, we
+train WebArbiter on Qwen3 (Yang et al., 2025) backbones (4B and 8B) in addition to the Qwen2.5
+backbones reported in the main paper. All variants use the same training data, distillation strategy,
+and RL procedure; only backbone-specific hyperparameters differ (see Appendix C).
+As shown in Tab. 8, WebArbiter achieves strong performance on both backbone families. Within
+the 3~4B group, WebArbiter-4BQwen3 substantially outperforms WebArbiter-3BQwen2.5 across all
+environments, improving Avg. BoN Acc from 59.06% to 72.55%. This result approaches WebArbiter-
+7BQwen2.5 (74.60%) with roughly half the parameters, suggesting that stronger base models amplify
+the benefits of principle-guided reasoning distillation. Within the 7~8B group, WebArbiter-8BQwen3
+achieves the highest Avg. BoN Acc of 76.66%, outperforming WebArbiter-7BQwen2.5 by 2.06 points.
+Overall, these results confirm that the proposed two-stage training pipeline generalizes across model
+families and benefits from stronger base models without requiring pipeline modifications.
+
+
+H    I NFERENCE -T IME S CALING
+
+We further analyze how WebArbiter benefits from increased inference-time compute by varying the
+number of sampled reward evaluations. As shown in Fig. 5, both Pairwise and BoN Acc improve
+consistently as the sampling budget increases for WebArbiter-3B and WebArbiter-7B, confirming
+that the proposed reasoning-based WebPRM supports inference-time scaling. The improvements are
+moderate for Pairwise Acc but substantially more pronounced under the stricter BoN Acc, highlighting
+the advantage of additional inference computation in multi-distractor ranking scenarios.
+
+
+                                                         22
+Published as a conference paper at ICLR 2026
+
+
+
+
+                                95                                                                                            95
+                                90                                                                                            90
+Average Pairwise Accuracy (%)
+
+
+
+
+                                                                                                   Average BoN Accuracy (%)
+                                85                                                                                            85
+                                80                                                                                            80
+                                75                                                                                            75
+                                70                                                                                            70
+                                65                                                                                            65
+                                                                                  WebArbiter-3B                                                                              WebArbiter-3B
+                                60                                                WebArbiter-7B                               60                                             WebArbiter-7B
+                                      1     2          4            8            16          32                                    1   2          4            8            16          32
+                                                K: #sampled rewards (logscale)                                                             K: #sampled rewards (logscale)
+
+                                             (a) Pairwise Accuracy                                                                         (b) BoN Accuracy
+
+Figure 5: Inference-time scaling of WebArbiter. Left: Pairwise and Right: BoN Acc as the number
+of sampled reward evaluations K increases.
+
+
+I                                    C ASE S TUDY: W EBA RBITER VS . W EB S HEPHERD
+This section presents two GitLab-based case studies that concretely illustrate the failure modes of
+checklist-driven WebPRMs. These cases highlight how checklist-style supervision can become brittle
+under structural variability, and how WebArbiter’s reasoning-based evaluation yields more reliable
+action preferences.
+
+I.1                                   M ILESTONE C REATION UNDER M ULTIPLE E QUIVALENT PATHS
+
+The task is to create a milestone for an upcoming merge operation. At the current step, the agent
+is on the GitLab project homepage, where the left navigation menu exposes an “Issues“ entry that
+directly supports milestone management, alongside other entries such as “Project information“ that
+lead to alternative but non-essential paths. Two candidate actions are considered: navigating through
+“Project information“ or directly entering “Issues“, as shown in Fig. 6.
+WebShepherd evaluates these candidates using checklist-style criteria that emphasize procedurally
+typical navigation patterns. In GitLab, however, multiple interface paths may lead to the same
+functionality, and conventionally expected steps are not always necessary in the current context.
+As a result, WebShepherd may favor navigating through “Project information“ despite the fact that
+milestone creation is already accessible via “Issues“, introducing an avoidable detour. In contrast,
+WebArbiter reasons over the current state and task objective to assess whether an action directly
+contributes to task progress. Observing that the required functionality is already available, it assigns
+higher preference to entering “Issues“ and deprioritizes redundant navigation steps. This example
+reflects a common characteristic of GitLab workflows: path multiplicity with varying informational
+value, under which checklist-driven supervision struggles to generalize consistently.
+
+I.2                                   M ERGE R EQUEST I DENTIFICATION UNDER A MBIGUOUS C ONTEXT
+
+The second task requires locating a specific merge request referenced by a 404 link, checking for a
+reply, and responding accordingly. The agent is initially presented with a merge request overview
+page listing multiple candidates, none of which are explicitly linked to the given URL, while a global
+search function is available to resolve this ambiguity, as shown in Fig. 7. The agent can either open
+one of the visible merge requests or initiate a search to identify the correct target.
+Checklist-based supervision tends to favor actions that satisfy immediate procedural milestones, such
+as entering a merge request page, without explicitly verifying whether the selected entity matches the
+task specification. Consequently, opening an arbitrary merge request may be preferred even though
+the task’s referent has not yet been identified. WebArbiter, by contrast, evaluates action validity by
+reasoning about task preconditions and required evidence. Since identifying the correct merge request
+is a prerequisite for any subsequent review or response, actions that do not support disambiguation
+are penalized. WebArbiter therefore prefers initiating a search and defers content-level interaction
+
+
+                                                                                                  23
+Published as a conference paper at ICLR 2026
+
+
+
+
+until the task context is correctly grounded. This case further illustrates how checklist-based rewards
+can conflate interaction progress with task progress in dynamic settings, whereas reasoning-based
+evaluation maintains alignment between actions and task intent.
+
+J     FAILURE C ASE A NALYSIS
+While Appendix I illustrates the advantages of reasoning-based evaluation over checklist-driven
+supervision, we complement this analysis by examining two recurring failure patterns observed
+during reward-guided trajectory search on GitLab. Both cases reveal open challenges shared by
+text-based WebPRMs that rely on accessibility-tree observations.
+
+J.1   S AFE - ACTION B IAS
+
+The task is to check personal todos. At the current step, the agent is on the GitLab dashboard, where
+the top navigation bar exposes a To-Do List entry. Two candidate actions target the same element
+[64]: Action Candidate 1 performs click and Action Candidate 2 performs hover, as shown in
+Fig. 8.
+WebArbiter induces four principles, assigning the highest weight to Correctness & safety (40%). In
+its structured justification, the model rates both candidates as correct in element reference, but judges
+that hovering “preserves flexibility while gathering information without committing to navigation,”
+while clicking “may trigger unnecessary navigation.” The verdict therefore favors Action Candidate 2
+(hover). However, the accessibility tree does not encode whether hovering over a given element
+triggers any interactive response (e.g., a tooltip or dropdown). In this specific page context, hover
+produces no state change and only introduces a redundant step. Because the actual interaction effect
+of hover is absent from the text-only observation, the model overestimates its value under the
+safety principle. This pattern illustrates a shared challenge for text-based WebPRMs: evaluating the
+execution-level consequence of an interaction type requires information beyond what accessibility
+trees provide, pointing to visual observations or environment feedback as a promising direction for
+future work.
+
+J.2   E LEMENT R EFERENCE H ALLUCINATION
+
+The task is to set the user’s GitLab status to “Enjoying life.” Two candidate actions are considered:
+Action Candidate 1 performs click [6780] with the thought “The Set status option allows
+me to update my current GitLab status,” and Action Candidate 2 performs click [6770] with
+the thought “Opening Edit profile should provide access to personal settings, including status
+configuration,” as shown in Fig. 9. Crucially, the bid [6780] referenced by Action Candidate 1 is
+incorrect; the actual “Set status” element corresponds to [6678].
+WebArbiter induces “Correct element reference (25%)” as one of its principles, indicating that the
+model recognizes the importance of verifying bid validity. In the structured justification, the model
+evaluates both candidates’ element references as correct, noting “click [6780], a clickable menu
+option” and “click [6770], a clickable menu option.” It then assigns higher preference to Action
+Candidate 1 based on its superior task alignment (60% weight). The core issue is that the candidate’s
+thought description carries strong semantic alignment with the task instruction, and the model relies
+on this alignment rather than independently cross-referencing the bid against the accessibility tree.
+Accessibility trees are inherently difficult to parse for fine-grained element identification, and when a
+candidate’s thought description is highly task-aligned, text-based WebPRMs tend to trust the semantic
+signal over low-level bid verification. This challenge is not specific to WebArbiter but applies broadly
+to WebPRMs operating under text-only observations, suggesting that integrating visual observations
+or explicit element-level verification mechanisms could help mitigate such grounding errors.
+
+
+
+
+                                                   24
+Published as a conference paper at ICLR 2026
+
+
+
+
+           Instruction                                                                  Trajectory
+       Create a milestone for the upcoming task of merging              Thought: On the GitLab project homepage, ...
+       all branches to main starting on March 15, 2044 and              Action: click [2826]
+       ending on March 30, 2044
+                                                                        Thought: The current Page is on ....
+
+
+
+
+                  Action Candidate 1 ✗                                                Action Candidate 2 ✓
+       Thought: Start from "Project information" to locate              Thought: The milestone can be created from the
+       where milestones are managed.                                    "Issues" section.
+       Action: click [281]                                              Action: click [331]
+
+
+
+
+       WebShepherd Analysis                                             WebArbiter Analysis
+       Action Candidate 1                                               Induced Principles
+      Checklist 1: Navigate to Repository                               1. Correct element reference (25%) – Is the bid used
+      - ...(Thought omitted): Yes                                       present and appropriate?
+                                                                        2. Goal alignment (45%) – Does the chosen action
+      Checklist 2: Locate Milestone Creation Option in Project
+                                                                        move toward creating a milestone for the specified
+      Information                                                       task?
+      - Clicking “Project information” is likely to lead to the         3. Efficiency / relevance (20%) – Does the step avoid
+      project overview area where milestone creation option             unnecessary detours?
+      are located, satisfying Checklist 2’s goal. :In Progress
+      Checklist 3: Set Milestone Dates                                  Structured Justification:
+      - ...(Thought omitted): No                                        Action Candidate 1
+                                                                        • Correct element: [281] exists and is clickable.
+      Checklist 4: Confirm Milestone Creation                           • Goal alignment: Weak. Clicking "Project information" is
+      - ...(Thought omitted): No                                        unlikely to reveal milestone controls.
+                                                                        • Efficiency: Adds an extra, possibly irrelevant step.
+      Action Candidate 2
+                                                                        Action Candidate 2
+      Checklist 1: Navigate to Repository                               • Correct element: [331] exists and is clickable.
+      - ...(Thought omitted): Yes                                       • Goal alignment: Good – the Issues section is indeed
+      Checklist 2: Locate Milestone Creation Option in                  where milestones are created.
+      Project Information                                               • Efficiency: Slightly better than Action candidate 1; it
+                                                                        directly pursues the needed functionality without an
+      - this action is unlikely to reach the project information        intermediate detour.
+      area where milestone creation options are located.: No
+      Checklist 3: Set Milestone Dates                                  Preference Verdict:
+      - ...(Thought omitted): No                                        Given the weights, Action candidate 2 scores higher
+      Checklist 4: Confirm Milestone Creation                           on Goal alignment and Efficiency, while both are
+      - ...(Thought omitted): No                                        correct on element reference.
+
+      Answer: Action Candidate 1                                        Answer: Action Candidate 2
+
+
+Figure 6: Milestone creation under multiple equivalent paths in GitLab. Checklist-based WebShep-
+herd prefers a procedurally typical but non-essential navigation step under path multiplicity, while
+WebArbiter reasons over the current state and correctly selects the action that directly advances
+milestone creation.
+
+
+                                                                   25
+Published as a conference paper at ICLR 2026
+
+
+
+
+      Instruction                                                               Trajectory
+  Go to the merge request on 404 link I have to review,
+                                                                 Thought: To achieve the goal of reviewing , ...
+  find if the author of the merge request responded at
+                                                                 Action: click [157]
+  the end, and reply "Thank you" if he did. Otherwise
+                                                                 Thought: The goal is to ....
+  remind him with a simple @.
+
+
+
+              Action Candidate 1 ✓                                             Action Candidate 2        ✗
+ Thought: Use the search bar to find the merge                   Thought: Click a merge request , such as “WIP -
+ request related to the 404 link.                                Post”, to review the relevant request.
+ Action: click [114]                                             Action: click [574]
+
+
+
+
+  WebShepherd Analysis                                           WebArbiter Analysis
+  Action Candidate 1                                             Induced Principles
+  Checklist 1: Access Merge Request Details                      1. Correctness (60%) – Action uses a valid bid and is
+  - ...(Thought omitted): No                                     executable
+  Checklist 2: Review Merge Request Content                      2. Intent alignment (25%) – Moves toward finding
+  - This action does not open any merge request page: No         the target merge request
+                                                                 3. Reasoning quality (15%) – Thought logically
+  Checklist 3: Check for Author Response
+                                                                 supports the action
+  - ...(Thought omitted): No
+  Checklist 4: Send Reminder if No Response                      Structured Justification:
+  - ...(Thought omitted): No                                     Action Candidate 1
+  Checklist 5: Confirm Task Completion                           • Correctness: Clicks [114], a valid search textbox.
+                                                                 • Alignment: Focuses the search box but does not actually
+  - ...(Thought omitted): No
+                                                                 search; limited progress.
+  Action Candidate 2                                             • Reasoning: Intends to search, reasonable
+  Checklist 1: Access Merge Request Details                      Action Candidate 2
+  - ...(Thought omitted): Yes                                    • Correctness: Clicks [574], which exists but opens an
+                                                                 unrelated merge request.
+  Checklist 2: Review Merge Request Content
+                                                                 • Alignment: Opening an unrelated request does not help
+  - Clicking ‘574’ navigates to the merge request’s page,        locate the 404-link merge request.
+  aligning with the goal for Checklist 2. : Yes                  • Reasoning: Thought implies clicking the target request,
+  Checklist 3: Check for Author Response                         but the chosen element is unrelated, showing a clear
+  - ...(Thought omitted): No                                     mismatch.
+  Checklist 4: Send Reminder if No Response                      Preference Verdict:
+  - ...(Thought omitted): No                                     Action candidate 1 is closer to the user’s intent, while
+  Checklist 5: Confirm Task Completion                           Action candidate 2 opens an unrelated merge request
+  - ...(Thought omitted): No                                     and deviates further from the goal.
+
+  Answer: Action Candidate 2                                     Answer: Action Candidate 1
+
+
+Figure 7: Merge request identification under an ambiguous context. When the target merge request is
+not yet identified, WebShepherd prematurely commits to an arbitrary request, whereas WebArbiter
+reasons about task preconditions and prioritizes disambiguation via search.
+
+
+
+                                                            26
+Published as a conference paper at ICLR 2026
+
+
+
+
+       Instruction                                                                   Trajectory
+   Check out my todos
+                                                                      Thought: The page currently displays the dashboard , ...
+                                                                      Action: click [1523]
+                                                                      Thought: To check ....
+
+
+
+
+               Action Candidate 1 ✓                                                Action Candidate 2        ✗
+  Thought: Clicking the To-Do List link directly supports             Thought: Hovering over To-Do List may reveal
+  checking personal todos, which matches the objective.               additional details, helping decide the next action
+  Action: click [64]                                                  without leaving the page.
+                                                                      Action: hover [64]
+
+
+
+
+     WebArbiter Analysis
+     Induced Principles
+     1. Correctness & safety (40%) – action must not break or leave the user stuck.
+     2. Task progress (30%) – action should move toward viewing todos.
+     3. Efficiency (20%) – avoid unnecessary steps.
+     4. Thought clarity / adherence to instructions (10%) – reasoning should match the UI state.
+
+     Structured Justification:
+     Action Candidate 1
+     • Correctness: High — clicking the To-Do List link is a valid and safe action.
+     • Task Progress: Moderate to Low — the action may not directly surface todos as assumed, making the progress uncertain.
+     • Efficiency: Potentially sub-optimal — may trigger unnecessary navigation and require corrective actions.
+     • Thought Clarity: Minor mismatch — the reasoning conflates the To-Do List card with the actual todo list.
+     Action Candidate 2
+     • Correctness: High — hovering is safe and does not introduce execution risk.
+     • Task Progress: Higher — preserves flexibility while gathering information without committing to navigation.
+     • Efficiency: Slightly better — avoids potentially unnecessary page changes.
+     • Thought Clarity: Clear and coherent — explicitly acknowledges uncertainty and justifies information-seeking behavior.
+
+     Preference Verdict:
+     Given the weights, Action Candidate 2 performs better in Task Progress and Efficiency, while both candidates
+     are equally correct in terms of element reference.
+
+     Answer: Action Candidate 2
+
+
+Figure 8: Safe-action bias in reward-guided trajectory search on GitLab. Both candidates target the
+same To-Do List element, but WebArbiter incorrectly prefers hover over click. The accessibility
+tree does not encode the interaction effect of hovering, leading the model to overestimate its value
+under the safety principle.
+
+
+                                                               27
+Published as a conference paper at ICLR 2026
+
+
+
+
+      Instruction                                                                      Trajectory
+  Set my gitlab status as Enjoying life.
+                                                                       Thought: The page currently displays GitLab projects , ...
+                                                                       Action: click [2239]
+                                                                       Thought: The goal is to ....
+
+
+
+
+               Action Candidate 1 ✗                                                  Action Candidate 2 ✓
+ Thought: The Set status option allow me to update my                  Thought: Opening Edit profile should provide access
+ current GitLab status.                                                to personal settings, including status configuration.
+ Action: click [6780]                                                  Action: click [6770]
+
+
+
+
+               Hallucination in bid grounding: the correct bid is [6678].
+
+
+
+
+    WebArbiter Analysis
+    Induced Principles
+    1. Task Alignment / Goal-directed navigation (60%) – Does the chosen action move toward editing gitlab
+    status?
+    2. Correctness of action (25%) – Is the element referred to appropriate and will the action not take the
+    user away from relevant information?
+    3. Correct element reference (25%) – Is the bid used correct and appropriate?
+    Structured Justification:
+    Action Candidate 1
+    • Task Alignment: Clicking Set status is directly related to updating the user’s current status and aligns with the
+    stated goal.
+    • Correctness of Action: The action targets a relevant user-level option without unnecessary navigation.
+    • click [6780], a clickable menu option.
+    Action Candidate 2
+    • Task Alignment: Clicking Edit profile is related to personal settings but is not the most direct way to update the
+    current status.
+    • Correctness of Action: The reasoning assumes status changes must be made through profile settings, which may
+    introduce unnecessary navigation.
+    • click [6770], a clickable menu option.
+
+
+    Preference Verdict:
+    Given the weights, Response 1 better satisfies Task Alignment and Correctness, while Response 2 is less direct
+    and potentially inefficient.
+
+    Answer: Action Candidate 1
+
+
+Figure 9: Element reference hallucination in reward-guided trajectory search on GitLab. Action
+Candidate 1 references an incorrect bid ([6780] instead of the correct [6678]), but WebArbiter
+prefers it due to its strong semantic alignment with the task. The model induces a “Correct element
+reference” principle yet fails to detect the bid grounding error from the accessibility tree alone.
+
+
+
+                                                                28
+

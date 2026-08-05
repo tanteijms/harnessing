@@ -1,0 +1,15 @@
+# generated / local data
+papers/
+artifacts/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# temporary downloads / OS cruft
+*.part
+.DS_Store
+
