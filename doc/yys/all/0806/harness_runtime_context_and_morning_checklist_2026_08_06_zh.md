@@ -53,12 +53,13 @@
 - recovery to next candidate
 - provenance-aware gating
 - OpenAI-compatible backbone adapter skeleton
+- fault-injection recovery slice and trace-level mitigation evidence
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 11 tests
+Ran 13 tests
 OK
 ```
 
@@ -99,6 +100,19 @@ H3 = 0.8
 postcondition_failures = 0
 ```
 
+fault-injection benchmark v1：
+
+```text
+H0 = 0.0
+H1 = 0.0
+H2 = 0.0
+H3 = 1.0
+H3 fault injections = 1
+H3 recovery events = 1
+```
+
+- 这说明 recovery 不是附属字段，而是能单独拉出一道强信号。
+
 ## 4. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
@@ -118,7 +132,7 @@ postcondition_failures = 0
 
 ## 5. 明早 8 点的交接检查
 
-如果要在北京时间早上 8 点收复当前状态，优先看这 5 件事：
+如果要在北京时间早上 8 点收复当前状态，优先看这 6 件事：
 
 1. `CONTEXT.md` 是否仍然准确。
 2. `python3 -m unittest discover -s tests` 是否仍然通过。
@@ -128,6 +142,7 @@ postcondition_failures = 0
    - tau-bench
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
+6. fault-injection slice 是否继续扩到 provenance poisoning。
 
 ## 6. 下一步实验建议
 
@@ -136,6 +151,7 @@ postcondition_failures = 0
 3. 先选一个真实 benchmark 子集，验证 H0-H3 差异是否还能保留。
 4. 再把 trace schema v1 补完整。
 5. 最后再做 H4 runtime search。
+6. 扩展 fault-injection slice 到 provenance poisoning。
 
 ## 7. 当前仓库定位
 

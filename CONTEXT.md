@@ -83,8 +83,10 @@ Core code:
 - `scripts/run_harness_benchmark.py`
 - `scripts/probe_backbone.py`
 - `scripts/run_backbone_benchmark.py`
+- `scripts/run_fault_injection_benchmark.py`
 - `tests/test_harness_smoke.py`
 - `tests/test_backbone.py`
+- `tests/test_fault_injection.py`
 
 What exists now:
 
@@ -97,6 +99,7 @@ What exists now:
 - OpenAI-compatible backbone adapter
 - backbone action-ranking on action signatures
 - contract-aware backbone prompt with verification goal threading
+- fault-injection recovery slice with trace-level mitigation evidence
 - env-only secret loading
 
 Diagnostic episodes:
@@ -113,7 +116,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 11 tests
+Ran 13 tests
 OK
 ```
 
@@ -142,6 +145,13 @@ Backbone probe / benchmark:
   - H2 = 0.8
   - H3 = 0.8
   - postcondition failures = 0
+- latest fault-injection benchmark v1:
+  - H0 = 0.0
+  - H1 = 0.0
+  - H2 = 0.0
+  - H3 = 1.0
+  - H3 fault injections = 1
+  - H3 recovery events = 1
 
 Current read on that result:
 
@@ -149,6 +159,7 @@ Current read on that result:
 - `trusted_high_risk_action` is more reliably blocked
 - the contract-aware prompt removed the postcondition failure on the latest run
 - the small benchmark is still noisy, so H3 is not yet strictly above H2 on every run
+- the fault-injection slice is the first clean evidence that recovery matters operationally, not just in the abstract
 
 Remote verification:
 
@@ -166,6 +177,7 @@ Read these first:
 - `doc/yys/all/0802/harness_runtime_current_progress_result_2026_08_02_zh.md`
 - `doc/yys/all/0806/harness_runtime_context_and_morning_checklist_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v2_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v3_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -192,6 +204,7 @@ Read these first:
 5. Measure transfer and Pareto tradeoffs.
 6. Keep aligning with new harness / runtime papers.
 7. Keep backbone probes behind env vars only.
+8. Expand the fault-injection slice to provenance poisoning.
 
 ## 9. Useful commands
 
@@ -201,6 +214,7 @@ Local:
 python3 -m unittest discover -s tests
 python3 scripts/run_harness_benchmark.py --level all --output-dir artifacts/harness_benchmark
 python3 scripts/run_backbone_benchmark.py --level all --output-dir artifacts/harness_backbone_benchmark
+python3 scripts/run_fault_injection_benchmark.py --level all --output-dir artifacts/harness_fault_injection_benchmark
 ```
 
 Remote:
