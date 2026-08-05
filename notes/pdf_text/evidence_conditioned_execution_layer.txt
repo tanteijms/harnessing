@@ -1,0 +1,522 @@
+                                                            Preventing Premature Commitment in Coding Agents with an
+                                                                       Evidence-Conditioned Execution Layer
+                                                        Yisen Xu1,2∗ , Chenglin Li1∗ , Zehao Wang1 , Jinqiu Yang2 , Tse-Hsun (Peter) Chen1†
+                                                                             1
+                                                                          SPEAR Lab, Concordia University, Montreal, Quebec, Canada
+                                                                             2
+                                                                          O-RISA Lab, Concordia University, Montreal, Quebec, Canada
+                                                               yisen.xu@mail.concordia.ca, chenglin.li@mail.concordia.ca, w_zeha@encs.concordia.ca,
+                                                                               jinqiu.yang@concordia.ca, peterc@encs.concordia.ca
+
+
+                                                                       Abstract                             Wang et al. 2025b; Bouzenia, Devanbu, and Pradel 2025).
+                                                                                                            Prompt-level instructions can encourage the agent to inves-
+                                           LLM-based coding agents often edit source code or submit
+                                                                                                            tigate more broadly before editing, but they cannot verify
+                                           patches before examining enough repository evidence to jus-
+                                           tify the change, a failure pattern we call premature commit-     that the relevant evidence has actually been gathered or pre-
+                                           ment. We present ECLoop, an execution layer that interposes      vent an unsupported action from executing (Gloaguen et al.
+                                           between the agent and the repository to enforce evidence-        2026; Kamath et al. 2025; Wang, Poskitt, and Sun 2025).
+                                           conditioned execution. For each task, ECLoop uses the issue      As a result, whether a commitment action proceeds depends
+arXiv:2607.28815v1 [cs.SE] 30 Jul 2026
+
+
+
+
+                                           description and repository structure to compile a set of con-    entirely on the agent’s own judgment, with no independent
+                                           ditions specifying what the agent should observe before each     check against the evidence collected so far.
+                                           type of code modification or patch submission. During execu-        We present ECLoop, an execution layer that interposes
+                                           tion, ECLoop tracks which conditions the agent’s runtime tra-    between the agent’s proposed actions and their execution
+                                           jectory has satisfied and postpones any proposed action whose
+                                                                                                            (Figure 1). Before each commitment action, ECLoop checks
+                                           required conditions remain unmet. Evaluated on all 500 in-
+                                           stances of SWE-bench Verified with two language models and       whether the agent has gathered sufficient evidence to justify
+                                           two agent scaffolds, ECLoop raises Pass@1 by 4.8–11.8 per-       the proposed step. If relevant evidence is missing, the action
+                                           centage points without model retraining or scaffold changes.     is held, and the unsatisfied conditions are returned to the
+                                           Ablation experiments show that each of ECLoop’s three oper-      agent to guide further investigation. ECLoop controls only
+                                           ations contributes distinct value and that structured evidence   whether a proposed commitment is sufficiently supported to
+                                           conditions outperform an equivalent natural-language sum-        proceed. The agent remains responsible for how it investi-
+                                           mary. These gains come at no additional inference cost: by       gates the repository and constructs the repair. As an execu-
+                                           redirecting the agent before it pursues unsupported actions,     tion layer added to an existing agent, ECLoop requires neither
+                                           ECLoop lowers average token consumption by up to 12.1%.          model retraining nor changes to the agent’s action-selection
+                                                                                                            process.
+                                                                 1   Introduction                              Given an issue and repository, ECLoop first uses a lan-
+                                         Coding agents may edit code or submit a patch before exam-         guage model to compile an evidence specification from the
+                                         ining enough repository evidence to support that action. An        issue description and repository structure. The specification
+                                         edit may appear plausible after inspecting the target function,    contains conditions describing the observable evidence that
+                                         even though an unseen caller, related implementation, test, or     should be collected before particular commitment actions
+                                         behavioral constraint would change that judgment. Likewise,        proceed, such as inspecting relevant callers before editing
+                                         a patch may appear ready for submission after one test passes      a function or checking the available tests before submitting
+                                         while other relevant behavior remains unexamined. Thus, be-        a patch. As the agent investigates the repository, ECLoop
+                                         yond generating a plausible repair (Zhang et al. 2024; Xia         parses each command and tool output in the runtime agent
+                                         et al. 2025), an agent must determine whether it has observed      trajectory into structured events, and applies deterministic
+                                         enough evidence for the proposed action to proceed. We call        satisfaction checks to check which conditions these events
+                                         executing an edit or submission before the relevant evidence       satisfy, without invoking a language model. ECLoop main-
+                                         has been examined a premature commitment.                          tains a global evidence gap, consisting of all currently unsat-
+                                            Existing coding agents provide no mechanism to detect or        isfied conditions, and adds this gap to the agent’s context to
+                                         prevent premature commitment. At each step, the agent de-          guide further investigation.
+                                         cides what action to take based on the evidence gathered so           When the agent proposes a commitment action, ECLoop
+                                         far, but it cannot assess whether that evidence is sufficient to   derives an action-specific evidence gap containing only the
+                                         justify a commitment action such as editing a file or submit-      unsatisfied conditions applicable to that action. The action is
+                                         ting a patch (Yao et al. 2023; Yang et al. 2024; OpenAI 2026a;     postponed if this gap is nonempty and allowed to proceed oth-
+                                                                                                            erwise. The global gap therefore guides investigation, while
+                                            ∗
+                                                These authors contributed equally.                          the action-specific gap controls execution. ECLoop guaran-
+                                            †
+                                                Corresponding author.                                       tees that a commitment proceeds only after the required ob-
+servable evidence has been recorded, although the agent may      artifacts, such as compiler outcomes, reproduction tests, or
+still misinterpret that evidence.                                target-test results, and is checked at predefined points in the
+   We evaluate ECLoop on all 500 instances of SWE-bench          workflow.
+Verified (Jimenez et al. 2024) across two language models,          ECLoop instead derives evidence conditions from each is-
+MiniMax-M2.5 (Minimax 2026) and GPT-5-mini (OpenAI               sue, so different tasks require different evidence rather than
+2026b), and two agent scaffolds, mini-swe-agent v2 (Yang         passing through the same fixed gates. It evaluates these con-
+et al. 2024) and OpenAI’s Codex CLI (OpenAI 2026a).              ditions at every commitment boundary and operates as an
+Across all four configurations, ECLoop improves Pass@1           execution layer on top of an existing scaffold, without modi-
+by 4.8–11.8 percentage points. With mini-swe-agent v2, it        fying the scaffold’s action-selection policy.
+raises Pass@1 from 75.8% to 80.6% under MiniMax-M2.5
+and from 56.2% to 68.0% under GPT-5-mini. Integrating            2.2   Runtime Enforcement for LLM Agents
+ECLoop with Codex CLI produces comparable gains, im-
+                                                                 Runtime enforcement systems constrain agent behavior dur-
+proving MiniMax-M2.5 from 74.8% to 79.8% and GPT-5-
+                                                                 ing execution. AgentSpec enforces specified constraints on
+mini from 40.4% to 50.8%.
+                                                                 individual actions, while Agent-C enforces temporal con-
+   Notably, these accuracy improvements do not come at
+                                                                 straints over sequences of tool calls (Wang, Poskitt, and Sun
+higher inference cost: by holding unsupported actions be-
+                                                                 2025; Kamath et al. 2025). ProbGuard predicts trajecto-
+fore they trigger unproductive trajectories, ECLoop reduces
+                                                                 ries that may reach unsafe states (Wang et al. 2026). Other
+average token usage by up to 12.1%.
+                                                                 systems generate, adapt, or verify guard policies (Miculicich
+   In summary, this work makes the following contributions:
+                                                                 et al. 2025; Luo et al. 2025; Xiang et al. 2025), while MI9
+ • We identify premature commitment as a distinct fail-          and NeMo Guardrails apply controls across multiple sys-
+   ure mode in coding agents and formulate evidence-             tem layers (Wang et al. 2025a; Rebedea et al. 2023). TRIAD
+   conditioned execution, which separates proposing an ac-       extends proceed-or-refuse enforcement with an update deci-
+   tion from deciding whether sufficient evidence has been       sion and verbal feedback that helps the agent revise unsafe
+   collected for it to proceed.                                  plans (Sun et al. 2026b).
+ • We introduce ECLoop, an execution control layer that             Despite their different implementations, these systems pri-
+   tracks task-specific evidence, guides the agent using what    marily enforce behavioral compliance: whether an action or
+   remains missing, and checks relevant evidence before ed-      trajectory satisfies a safety, security, or governance policy.
+   its and final submissions.                                    However, an edit may violate no such policy and follow ev-
+ • On all 500 SWE-bench Verified instances, ECLoop im-           ery required tool order while still being premature because
+   proves Pass@1 for both GPT-5-mini and MiniMax-M2.5            the agent has not established that the change is needed.
+   across mini-swe-agent v2 and Codex CLI, with gains of            ECLoop addresses this distinct failure mode by enforc-
+   4.8–11.8 percentage points and a best Pass@1 of 80.6%.        ing evidence-conditioned execution. It checks whether the
+   Across all four model–scaffold configurations, ECLoop         agent’s trajectory contains the observations needed to jus-
+   also reduces token usage by 1.4–12.1% and inference           tify the current repair task, rather than whether the action
+   cost by 1.5–10.2%.                                            satisfies a fixed policy. Although TRIAD also provides ver-
+                                                                 bal feedback, its feedback remediates unsafe plans, whereas
+                                                                 ECLoop’s feedback directs the agent toward the specific
+                   2    Related Work                             repository investigation still needed.
+2.1   Evidence Gathering in Coding Agents
+                                                                 2.3   Intervening on Agent Trajectories
+Recent studies show that coding agents frequently produce
+patches without sufficient repository evidence. Agents gen-      Several methods improve agent trajectories by helping agents
+erate edits for already-fixed issues (Gloaguen et al. 2026),     choose better actions. ReAct (Yao et al. 2023) interleaves
+miss relevant repository context that would change the re-       reasoning traces with actions, allowing the agent to update
+pair (Zhang et al. 2026b), and produce incomplete or test-       its plan based on new observations. Reflexion (Shinn et al.
+overfitted patches due to insufficient issue and code under-     2023) uses verbal self-reflection to improve later trials. Pro-
+standing (Pabba et al. 2025). These findings show that repair    cess reward models score intermediate steps to guide better
+quality depends not only on patch generation but also on what    action choices (Xi et al. 2026; Han et al. 2026). These meth-
+evidence the agent gathers before committing to a change.        ods primarily improve which action the agent proposes, yet
+   Several systems address this by building evidence checks      agents may recognize that a tool is needed and still fail to
+into multi-stage repair pipelines. EviACT (Meng et al. 2026)     call it during generation (Sun et al. 2026a).
+coordinates a retrieval scaffold for localization, a compile        Premature commitment is related to the classical least-
+gate for rejecting invalid patches, and a test-driven gate for   commitment principle, which delays decisions until available
+validating target-test recovery across a staged pipeline. SWE-   constraints require them (Weld 1994). Direct intervention
+Doctor (Guo et al. 2026b) requires a reproduction test to        also carries risk: it may recover failing trajectories but disrupt
+pass before patch generation, following work that treats re-     ones that would otherwise succeed (Vasudev et al. 2026).
+production tests as executable specifications (Mündler et al.       ECLoop instead addresses a different question: whether
+2024; Ahmed et al. 2025, 2026; Zhang et al. 2026a). In these     the agent is ready to commit. It does not choose the agent’s
+systems, the required evidence is tied to specific tools and     next action, but checks whether the agent has gathered the
+         proposes action at
+                              ECLoop                                    Information-gathering
+                              Evidence-Conditioned Execution Layer             proceed
+                                                Compile                                         Gate                                                  Evidence
+
+
+                                      Issue q         Repository X                                                                                 Evidence state Zt
+                                                                                                                        Hold        missing        from runtime agent
+                                     LLM produces specification                       Evidence            No                        evidence           trajectory
+     Coding                                                                           complete?                Ut(at): action-
+      Agent                                                                                                     specific gap                   Ut: global evidence gap
+    Unchanged                         Ground against repository                                                                                  gt = Render(Ut, Zt)
+                                     AST, call graph, class hierarchy
+                                                                                                Yes
+                                     Evidence Specification Cq           Cq                     execute
+                                          Once per task
+
+                                                                                                               runtime agent trajectory
+                                                                                          Repository X
+           guidance gt & global evidence gap Ut
+
+
+Figure 1: ECLoop overview. ECLoop interposes between the coding agent (left) and the repository: (1) compiling evidence
+conditions from the issue once per task, (2) gating commitment actions whose action-specific evidence gap remains nonempty,
+and (3) returning the global evidence gap as guidance until all conditions are met. Information-gathering actions proceed freely.
+
+
+task-specific evidence needed to justify an edit or final sub-                              It first analyzes the issue and repository to compile task-
+mission.                                                                                    specific conditions describing the evidence needed before a
+                                                                                            commitment action can proceed. During execution, it uses the
+3      ECLoop: Evidence-Conditioned Execution                                               runtime agent trajectory to determine which conditions have
+                                                                                            been satisfied and adds the remaining unsatisfied evidence
+A coding agent may propose a plausible action before com-                                   gap to the model context. When the agent proposes an edit or
+pleting the investigation needed to support it (i.e., the ev-                               final submission, ECLoop checks only the conditions relevant
+idence). For example, it may identify a likely edit while                                   to that action. If any remain unsatisfied, it holds the action
+relevant callers, related implementations, or failure condi-                                and returns unsatisfied conditions to guide the agent’s next
+tions remain unexamined. Conventional agent runtimes typi-                                  action.
+cally execute a proposed action without separately assessing
+whether the available evidence is sufficient. This conflates                                3.1       Compiling the Evidence Specification
+two decisions: whether the action is a plausible next step and                              Given an issue q and repository X, ECLoop constructs a task-
+whether the agent is ready to commit to it.                                                 specific evidence specification that defines what the agent
+   We introduce ECLoop, an evidence-conditioned execution                                   must establish before a commitment action can proceed.
+layer that separates action proposal from execution readiness.                              This compilation separates two questions: which evidence
+The coding agent continues to decide what to do next, while                                 is needed for the task, and how its satisfaction can be deter-
+ECLoop tracks task-specific evidence from the runtime agent                                 mined from the repository and the runtime agent trajectory.
+trajectory and determines whether actions that modify or fi-                                We present ECLoop in the context of software repair; ap-
+nalize the solution should proceed. Information-gathering                                   plying it to other domains would require domain-specific
+actions, including file reads, code searches, and diagnostic                                representations of evidence and corresponding procedures
+commands, proceed without restriction. In contrast, commit-                                 for evaluating them.
+ment actions, such as source-code edits and final submission,                                  To identify the evidence relevant to the task, ECLoop uses
+proceed only when supported by the relevant evidence.                                       a language model to analyze the issue together with structural
+   ECLoop maintains two views of the evidence still missing                                 information extracted from the repository and produce a task-
+from the ongoing investigation, which we refer to as the                                    specific evidence specification:
+evidence gap. The global evidence gap is added to the model
+context so the agent can see what evidence the task still needs.                                                      Cq = {c1 , . . . , cm },                           (1)
+When the agent proposes a commitment action, ECLoop                                         where each condition ci specifies an investigation require-
+derives an action-specific evidence gap containing only the                                 ment and the commitment actions to which it applies. At
+unsatisfied conditions relevant to that action, and gates the                               this stage, a condition may specify an abstract program role
+action based on whether those conditions have been met.                                     without yet resolving it to a concrete repository entity. For ex-
+Beyond these two interventions, the underlying agent remains                                ample, “the function to be edited,” “its callers,” and “related
+unchanged.                                                                                  implementations” describe what must be inspected, but not
+   As illustrated in Figure 1, ECLoop operates in three stages.                             which functions or files satisfy those roles in the current task.
+The specification therefore defines what evidence is needed         its callers from the call graph and checks the runtime agent
+without assuming that the relevant entities are already known.      trajectory to determine whether they have been inspected.
+                                                                       Let Ct denote the grounded conditions available by step t.
+Formal evidence representation. Free-form instructions              Before evaluating a proposed commitment action, ECLoop
+are inefficient for execution control because they do not ex-       grounds any additional conditions whose references can now
+plicitly specify how required evidence should be tracked,           be resolved from that action and adds them to Ct . Thus, Cq
+when it applies, or how its completion should be determined.        captures the task-specific investigation requirements, while
+ECLoop therefore represents each evidence condition as a            Ct contains the concrete conditions that can be evaluated
+structured specification (Wang, Poskitt, and Sun 2025; Guo          during execution.
+et al. 2026a), explicitly recording the relevant program entity,
+the observable evidence required, the commitment action to          3.2   Maintaining the Global Evidence Gap
+which it applies, and a satisfaction predicate.                     At step t, ECLoop derives the current evidence state from
+   ECLoop converts each abstract condition in Cq into a             the runtime agent trajectory:
+repository-specific condition by identifying the concrete pro-
+gram entities to which it applies. To perform this resolution,                           Zt = Observe(τt ).                   (4)
+ECLoop uses abstract syntax tree traversal to locate relevant       ECLoop represents each executed command and its output
+functions and classes, the call graph to identify caller–callee     as observable events describing what the agent inspected,
+relationships, and the class hierarchy to identify related or       searched, modified, or executed. These events record the rel-
+overriding implementations. Each condition ci is then repre-        evant code locations, symbols, files, line ranges, and execu-
+sented as                                                           tion outcomes. Each predicate sati specifies the event pattern
+                     ϕi = ⟨bi , vi , Ri , sati ⟩,           (2)     required to satisfy its condition. For example, an inspection
+where bi specifies the type of commitment action at which the       condition requires an event showing that the relevant code
+condition is checked, vi denotes the concrete program entity        location was viewed, while a reproduction condition requires
+to which it applies, Ri specifies the event pattern that must       a recognized failure outcome before the edit. Hence, satis-
+appear in the runtime agent trajectory, and sati (Zt ) ∈ {0, 1}     faction is determined directly from the recorded trajectory
+indicates whether the event pattern Ri has been matched in          using fixed, condition-specific criteria.
+the current evidence state Zt .                                        ECLoop evaluates the grounded conditions in Ct against
+   This representation allows each condition to be evalu-           Zt and collects those that remain unsatisfied:
+ated against the runtime agent trajectory, presented to the                       Ut = {ϕi ∈ Ct | sati (Zt ) = 0}.            (5)
+agent as guidance, and checked when a commitment action             We refer to Ut as the global evidence gap. It summarizes the
+is proposed. By preserving individual conditions through-           task-relevant evidence that remains missing at this point in
+out execution, ECLoop avoids the ambiguity introduced by            the trajectory.
+compressing the remaining evidence into an unconstrained               ECLoop converts the remaining evidence gap into guid-
+natural-language summary.                                           ance for the agent:
+   Satisfaction is computed from the runtime agent trajectory,
+such as inspected code locations, executed commands, and                                gt = Render(Ut , Zt ),                (6)
+diagnostic outcomes, rather than from the model claiming            where gt describes what still needs to be established and
+that it completed an investigation. Grounding succeeds only         refers to concrete program entities when available. Condi-
+when the references in a condition can be resolved and its          tions that have already been satisfied are omitted, so the
+satisfaction can be checked:                                        agent receives only the evidence that remains missing rather
+                                                                   than the full initial specification.
+                       ϕi , if ci resolves to checkable evidence,      The model generates its next response conditioned on the
+Ground(ci , X) =
+                       ⊥, otherwise.                                issue, the runtime agent trajectory, and the current evidence
+                                                            (3)     gap:                                             
+Conditions that cannot be resolved to concrete repository                            yt,k ∼ pθ · | q, τt , gt , yt,<k .       (7)
+entities are removed from the specification. The language           Here, τt provides the execution history, while gt explicitly
+model therefore proposes candidate conditions, but does not         identifies the evidence that remains missing. Conditioning
+determine their execution-time enforcement. A condition be-         generation on gt directs the agent toward unresolved investi-
+comes active only after its references have been resolved, and      gation requirements without prescribing a specific action or
+its satisfaction is evaluated deterministically from the run-       order. The agent therefore retains control over how to obtain
+time agent trajectory. Errors in the generated specification        the required evidence.
+may reduce coverage, but they cannot introduce checks that             After an executed action at returns observation ot ,
+the system cannot evaluate.                                         ECLoop updates the trajectory and evidence state:
+   Some conditions can be resolved before execution because
+the issue already identifies the relevant program entity or            τt+1 = τt ⊕ ⟨at , ot ⟩,    Zt+1 = Observe(τt+1 ).      (8)
+failure. Others can be resolved only after the agent proposes       The updated state produces a new global evidence gap for
+a specific action. For example, a condition requiring caller        the next step. Evidence is therefore maintained as a dynamic
+inspection cannot identify the relevant callers until the agent     execution state rather than as a static instruction supplied
+proposes editing a function f . ECLoop then uses f to retrieve      only at the beginning of the task.
+3.3   Gating Commitment by the Action-Specific                         Model             Method        Pass@1         ∆      RRU
+      Gap                                                                                Baseline       56.2%    —      —
+The global evidence gap guides the agent toward what re-               GPT-5-mini        Self-Refine    54.8% −1.4 −3.2%
+mains to be established, but guidance alone cannot prevent                               ECLoop         68.0% +11.8 26.9%
+a premature commitment. When the model proposes a com-
+mitment action, ECLoop first uses that action to resolve any                         Baseline           75.8%        —      —
+condition references that could not be identified earlier and          MiniMax-M2.5† Self-Refine        74.0%      −1.8 −7.4%
+adds the newly resolved conditions to Ct . It then checks                            ECLoop             80.6%      +4.8 19.8%
+whether the evidence required for that action is complete.
+   For a proposed action at , ECLoop derives the action-           Table 1: Main results on SWE-bench Verified (500 instances)
+specific evidence gap:                                             with mini-swe-agent v2. Both ECLoop improvements are
+                                                                   significant under an exact McNemar test (McNemar 1947)
+   Ut (at ) = {ϕi ∈ Ct | applies(ϕi , at ) ∧ sati (Zt ) = 0} ,     (p < 0.001).
+                                                             (9)   †
+where applies(ϕi , at ) holds when at matches the action type       High reasoning effort. RRU = relative reduction in unresolved
+bi and affects the entity vi . Unlike the global gap Ut , which    instances. Self-Refine (Madaan et al. 2023) uses up to three
+                                                                   revision iterations.
+guides the overall investigation, Ut (at ) contains only the
+missing evidence relevant to the proposed action.
+   A commitment action may proceed only when its action-           models/agents leave fewer failures available to recover, we
+specific evidence gap is empty:                                    also report the relative reduction in unresolved instances
+                                                                   (RRU) (Manning and Schütze 1999),
+                         Ut (at ) = ∅.                     (10)
+                                                                                       Pass@1ECLoop − Pass@1base
+Non-commitment actions are unaffected by this check. When                    RRU =                                     .
+a commitment action has unmet evidence requirements,                                          1 − Pass@1base
+ECLoop postpones it and adds the missing evidence to the           For each comparison, statistical significance is assessed using
+next model context. The agent may then continue the in-            an exact McNemar test (McNemar 1947) on the 500 paired
+vestigation, revise the proposed action, or pursue a different     binary outcomes.
+approach. Thus, ECLoop constrains when commitment is               Models. We use MiniMax-M2.5 with high reasoning ef-
+allowed without prescribing the subsequent action.                 fort (Minimax 2026) and GPT-5-mini (OpenAI 2026b). Both
+Execution control and guarantees. The global evidence              offer strong coding performance at a cost that enables full-
+gap guides the agent’s investigation, new observations update      benchmark evaluation. We apply the same model configura-
+the evidence state, and the action-specific gap determines         tion across all experiments.
+whether a proposed commitment may proceed. As an execu-            Agent scaffolds. Both models run on mini-swe-agent
+tion control layer, ECLoop determines whether a proposed           v2 (Yang et al. 2024), a lightweight scaffold released by
+commitment action is ready to proceed without deciding             the SWE-agent project (Yang et al. 2024). To test whether
+which action the agent should propose.                             ECLoop also improves a full-featured production cod-
+   ECLoop enforces evidence completion within a bounded            ing agent in addition to a minimal research scaffold, we
+hold budget. When a commitment action’s applicable condi-          additionally integrate ECLoop with OpenAI Codex CLI
+tions remain unsatisfied, ECLoop postpones the action and          v0.144.4 (OpenAI 2026a) and run both models.
+returns the missing evidence to the agent, repeating this up to
+three times for the same commitment target. If the budget is       Baselines and controlled comparison. ECLoop acts as
+exhausted without the conditions being met, the action pro-        an execution layer on top of the unchanged agent. Within
+ceeds through an audited fallback in which any unsatisfied         each configuration, the baseline and ECLoop share the same
+conditions remain recorded, preserving the distinction be-         model, prompt, tools, and scaffold. The only addition is that
+tween an evidence-supported commitment and one allowed             ECLoop compiles task-specific evidence conditions with the
+by the fallback.                                                   same model, exposes the global evidence gap Ut , and checks
+                                                                   the action-specific evidence gap Ut (at ) before each commit-
+                    4    Experiments                               ment action proceeds.
+                                                                      In addition to the baseline agents, we compare ECLoop
+We evaluate whether ECLoop improves repository-level is-           against Self-Refine (Madaan et al. 2023), an iterative refine-
+sue resolution across large language models and agent scaf-        ment method in which the model reviews the agent’s own
+folds, how much execution overhead and token cost it adds,         patch and revises it up to three iterations. Self-Refine uses
+and how much each component contributes.                           comparable additional inference but operates after the agent
+Benchmark and metric. We evaluate ECLoop on all 500                has already produced a patch, rather than gating commitment
+instances of SWE-bench Verified (Jimenez et al. 2024), a           actions during the agent loop.
+human-validated subset of SWE-bench in which each in-
+stance pairs a real GitHub issue with a repository snapshot        4.1    ECLoop Improves Repair Across LLMs
+and held-out tests. We report Pass@1, the fraction of in-          ECLoop improves both models under mini-swe-agent v2 (Ta-
+stances resolved by a single agent run. Because stronger           ble 1). For GPT-5-mini, Pass@1 increases from 56.2% to
+    Model                Base    ECLoop          ∆       RRU     usages and cost in all four configurations, with cost savings of
+                                                                 1.5–10.2% and token reductions of 1.4–12.1%. The reported
+    GPT-5-mini          40.4%      50.8% +10.4 17.4%             totals include the per-task specification-compilation call. In
+    MiniMax-M2.5†       74.8%      79.8%  +5.0 19.8%             short, ECLoop achieves the Pass@1 gains without increas-
+                                                                 ing inference cost. Although ECLoop introduces additional
+Table 2: Results of integrating ECLoop into Codex CLI on         evidence checks, it reduces overall token use by redirecting
+SWE-bench Verified (500 instances). Both improvements are        the agent before unsupported commitment actions lead to
+statistically significant (two-sided exact McNemar test (Mc-     longer, less productive trajectories.
+Nemar 1947), p < 0.001).                                            The largest savings occur in the weak baseline configu-
+†                                                                ration. With mini-swe-agent v2 and GPT-5-mini, which has
+ High reasoning effort. RRU = relative reduction in unresolved
+instances.                                                       the baseline Pass@1 at 56.2%, ECLoop reduces token use by
+                                                                 12.1% and cost by 10.2%. In contrast, with Codex CLI and
+                                                                 MiniMax-M2.5, which have the higher baseline Pass@1 at
+68.0% (+11.8 percentage points, pp), corresponding to an         74.8%, the reductions are 1.4% and 1.5%, respectively. This
+RRU of 26.9%. For MiniMax-M2.5, Pass@1 increases from            pattern suggests that ECLoop may provide better efficiency
+75.8% to 80.6% (+4.8 pp), corresponding to an RRU of             gains when the baseline is more likely to spend computa-
+19.8%. Despite their different baseline performance, the two     tional resources on unsuccessful trajectories.
+models achieve RRUs of 26.9% and 19.8%, showing that
+ECLoop provides substantial relative gains for lower- and        4.4   Ablation Analysis
+higher-performing baselines.
+   Compared with the baseline agents, ECLoop newly re-           ECLoop has three operations: guidance, which communi-
+solves 33 and 68 failures for MiniMax-M2.5 and GPT-5-            cates the remaining evidence gap to the agent; the commit-
+mini, respectively, while regressing on only 9 successes in      ment check, which blocks a commitment action while its rel-
+each case. The few regressions occur when the agent repeat-      evant evidence remains incomplete; and the evidence-state
+edly proposes a commitment action that the gate holds for        update, which recomputes the evidence state after each obser-
+insufficient evidence, exhausting the hold limit of three; the   vation. We ablate each on a fixed, randomly sampled subset
+fallback release then permits an under-supported action that     of 100 instances with GPT-5-mini.
+produces an incorrect patch.                                        As shown in Table 4, removing any single operation from
+   Integrating Self-Refine with the mini-swe-agent v2            full ECLoop (68 solved) degrades performance. The com-
+slightly degrades Pass@1 in both models (by −1.4 and             mitment check contributes the most (−10 pp to 58%), while
+−1.8 pp), confirming that post hoc self-review cannot re-        the evidence-state update is nearly as important (−9 pp to
+cover from decisions made on insufficient evidence. ECLoop       59%). Without evidence-state update, newly observed evi-
+avoids this by gating commitment actions before they exe-        dence is not reflected in the gaps, weakening both guidance
+cute, preventing premature commitment rather than attempt-       and checking. Guidance adds a further 5 pp. All three to-
+ing to correct it afterward.                                     gether outperform every partial variant, confirming that they
+                                                                 provide complementary benefits. Replacing the structured
+4.2   Integrating ECLoop into Codex CLI                          specification with a natural-language summary also drops
+To evaluate whether ECLoop transfers beyond mini-swe-            the Pass@1 by 10 pp, to 58%, falling below even no guid-
+agent v2, we integrate it into Codex CLI (OpenAI 2026a)          ance (Pass@1 of 63%).
+through its hook mechanism. The hook intercepts proposed
+commitment actions before execution, checks them against                                 Limitations
+the accumulated evidence, and either permits the action or
+                                                                 Dependence on issue quality. The evidence specification
+returns feedback identifying the missing observation. This
+                                                                 Cq is compiled from the issue description and repository
+integration requires no modification to Codex CLI’s model,
+                                                                 structure, so its completeness is bounded by how well the
+tool set, or action-selection policy.
+                                                                 issue characterizes the underlying problem. When the issue is
+   ECLoop improves both models under Codex CLI (Table 2).
+                                                                 vague or under-specified, Cq may omit conditions that matter
+For GPT-5-mini, Pass@1 increases by 10.4 pp, correspond-
+                                                                 for a correct fix or include irrelevant ones, weakening the
+ing to an RRU of 17.4%; ECLoop newly resolves 68 baseline
+                                                                 gate’s signal. The issues in SWE-bench Verified are human-
+failures while regressing on 16 successes. For MiniMax-
+                                                                 validated and reasonably well-specified, which bounds this
+M2.5, Pass@1 increases by 5.0 pp, corresponding to an
+                                                                 effect in our experiments. On noisier real-world trackers, a
+RRU of 19.8%; ECLoop newly resolves 35 failures while re-
+                                                                 preceding issue-clarification step could improve Cq quality.
+gressing on 10 successes. These Pass@1 gains closely match
+those under mini-swe-agent v2 (+11.8 and +4.8 pp), showing       Shared-model evidence operations. The evidence speci-
+that ECLoop provides similar improvements across different       fication, gap assessment, and guidance are all produced by
+coding-agent scaffolds.                                          the same model that drives the agent. A blind spot the model
+                                                                 has at action-selection time it may also have when assessing
+4.3   Execution Efficiency and Cost                              evidence sufficiency. We partially mitigate this by ground-
+Table 3 reports per-instance token usage and monetary cost       ing Cq against repository structure rather than relying on the
+averaged over all 500 instances. ECLoop reduces both token       model’s parametric knowledge alone, but using a stronger
+                                       Avg. Tokens (K)                     Avg. Cost                              Total Cost
+    Model                        Base           ECLoop            Base           ECLoop                  Base             ECLoop
+    mini-swe-agent v2
+      GPT-5-mini                 179            157−12.1%         $0.047         $0.042−10.2%            $23.60           $21.18
+      MiniMax-M2.5†              219            206−6.2%          $0.073         $0.069−6.1%             $36.64           $34.39
+    Codex CLI
+      GPT-5-mini                 111            105−5.4%          $0.030         $0.029−5.3%             $15.16           $14.36
+      MiniMax-M2.5†              165            162−1.4%          $0.055         $0.054−1.5%             $27.54           $27.14
+
+            Table 3: Execution efficiency on SWE-bench Verified (per-instance averages over 500 instances; costs in USD).
+†
+    High reasoning effort.
+
+
+            Configuration                  Solved        ∆           July 13-19, 2025, volume 267 of Proceedings of Machine
+                                                                     Learning Research. PMLR / OpenReview.net.
+            Full ECLoop                        68      –
+              − guidance                       63   −5               Ahmed, T.; Ganhotra, J.; Shinnar, A.; and Hirzel, M. 2026.
+              − commitment check               58   −10              Reproduction Test Generation for Java SWE Issues. CoRR,
+              − state update                   59   −9               abs/2605.04320.
+            Baseline (− all)                   47   −21              Bouzenia, I.; Devanbu, P. T.; and Pradel, M. 2025. Re-
+                                                                     pairAgent: An Autonomous, LLM-Based Agent for Program
+              spec → natural language          58   −10              Repair. In 47th IEEE/ACM International Conference on Soft-
+                                                                     ware Engineering, ICSE 2025, Ottawa, ON, Canada, April
+Table 4: Ablation on a fixed 100-instance subset using mini-         26 - May 6, 2025, 2188–2200. IEEE.
+swe-agent v2 and GPT-5-mini. Each row removes or replaces
+                                                                     Gloaguen, T.; Mündler, N.; Müller, M. N.; Raychev, V.; and
+one component of full ECLoop.
+                                                                     Vechev, M. T. 2026. Coding Agents Don’t Know When to
+                                                                     Act. CoRR, abs/2605.07769.
+                                                                     Guo, L.; Liu, W.; Heng, Y. W.; Chen, T. P.; and Wang, Y.
+or independent model for evidence operations is a natural
+                                                                     2026a. Agent-SAMA: State-Aware Mobile Assistant. In
+extension that ECLoop’s design already accommodates.
+                                                                     Koenig, S.; Jenkins, C.; and Taylor, M. E., eds., Fortieth AAAI
+Evaluation scope. We evaluate on SWE-bench Verified                  Conference on Artificial Intelligence, Thirty-Eighth Confer-
+with two models and two scaffolds. While this establishes            ence on Innovative Applications of Artificial Intelligence,
+cross-model and cross-scaffold generality, it does not cover         Sixteenth Symposium on Educational Advances in Artificial
+other languages, task types such as feature addition, or bench-      Intelligence, AAAI 2026, Singapore, January 20-27, 2026,
+marks beyond SWE-bench.                                              29459–29467. AAAI Press.
+                                                                     Guo, Y.; Liu, Y.; Zhang, J. M.; Ma, Y.; Lou, Y.; and Chen, Z.
+                                                                     2026b. SWE-Doctor: Guiding Software Engineering Agents
+                         5    Conclusion                             with Runtime Diagnosis from Multi-Faceted Bug Reproduc-
+We presented ECLoop, an evidence-conditioned execution               tion Tests. arXiv:2607.00990.
+layer that addresses premature commitment in coding agents           Han, H.; Xie, J.; Ma, X.; Zhu, W.; Zhang, Z.; Long, Z.;
+by tracking task-specific evidence and gating commitment             Chen, H.; and Ye, Q. 2026. SWE-TRACE: Optimizing Long-
+actions whose supporting conditions remain unsatisfied. On           Horizon SWE Agents Through Rubric Process Reward Mod-
+SWE-bench Verified, ECLoop improves Pass@1 by 4.8–11.8               els and Heuristic Test-Time Scaling. CoRR, abs/2604.14820.
+percentage points across two models and two scaffolds while          Jimenez, C. E.; Yang, J.; Wettig, A.; Yao, S.; Pei, K.; Press,
+reducing token usage by up to 12.1%, without modifying the           O.; and Narasimhan, K. R. 2024. SWE-bench: Can Language
+underlying agent. The results demonstrate that controlling           Models Resolve Real-world Github Issues? In The Twelfth
+when an agent may commit is an effective and lightweight             International Conference on Learning Representations.
+complement to improving what it chooses to do.
+                                                                     Kamath, A.; Zhang, S.; Xu, C.; Ugare, S.; Singh, G.; and
+                                                                     Misailovic, S. 2025. Enforcing Temporal Constraints for
+                             References                              LLM Agents. CoRR, abs/2512.23738.
+Ahmed, T.; Ganhotra, J.; Pan, R.; Shinnar, A.; Sinha, S.;            Luo, W.; Dai, S.; Liu, X.; Banerjee, S.; Sun, H.; Chen, M.;
+and Hirzel, M. 2025. Otter: Generating Tests from Issues             and Xiao, C. 2025. AGrail: A Lifelong Agent Guardrail
+to Validate SWE Patches. In Singh, A.; Fazel, M.; Hsu, D.;           with Effective and Adaptive Safety Detection. In Che, W.;
+Lacoste-Julien, S.; Berkenkamp, F.; Maharaj, T.; Wagstaff,           Nabende, J.; Shutova, E.; and Pilehvar, M. T., eds., Pro-
+K.; and Zhu, J., eds., Forty-second International Conference         ceedings of the 63rd Annual Meeting of the Association for
+on Machine Learning, ICML 2025, Vancouver, BC, Canada,               Computational Linguistics (Volume 1: Long Papers), ACL
+2025, Vienna, Austria, July 27 - August 1, 2025, 8104–8139.     Sun, C.; Liu, L.; Yan, G.; Wang, Z.; and Weng, T. 2026a.
+Association for Computational Linguistics.                      LLM Agents Already Know When to Call Tools - Even
+Madaan, A.; Tandon, N.; Gupta, P.; Hallinan, S.; Gao, L.;       Without Reasoning. CoRR, abs/2605.09252.
+Wiegreffe, S.; Alon, U.; Dziri, N.; Prabhumoye, S.; Yang,       Sun, Y.; Zhang, J.; Cohney, S.; Zhang, Z.; Liu, F.; and Yuan,
+Y.; Gupta, S.; Majumder, B. P.; Hermann, K.; Welleck, S.;       X. 2026b. From Risk Classification to Action Plan Reme-
+Yazdanbakhsh, A.; and Clark, P. 2023. Self-Refine: Iterative    diation: A Guardrail Feedback Driven Framework for LLM
+Refinement with Self-Feedback. In Oh, A.; Naumann, T.;          Agents. CoRR, abs/2606.05805.
+Globerson, A.; Saenko, K.; Hardt, M.; and Levine, S., eds.,     Vasudev, R.; Russak, M.; Bikel, D.; and AlShikh, W. 2026.
+Advances in Neural Information Processing Systems 36: An-       Accurate Failure Prediction in Agents Does Not Imply Ef-
+nual Conference on Neural Information Processing Systems        fective Failure Prevention. CoRR, abs/2602.03338.
+2023, NeurIPS 2023, New Orleans, LA, USA, December 10           Wang, C. L.; Singhal, T.; Kelkar, A.; and Tuo, J. 2025a. MI9:
+- 16, 2023.                                                     An Integrated Runtime Governance Framework for Agentic
+Manning, C. D.; and Schütze, H. 1999. Foundations of sta-       AI. arXiv:2508.03858.
+tistical natural language processing. MIT Press. ISBN 978-      Wang, H.; Poskitt, C. M.; and Sun, J. 2025. AgentSpec:
+0-262-13360-9.                                                  Customizable Runtime Enforcement for Safe and Reliable
+McNemar, Q. 1947. Note on the Sampling Error of the             LLM Agents. CoRR, abs/2503.18666.
+Difference Between Correlated Proportions or Percentages.       Wang, H.; Poskitt, C. M.; Wei, J.; and Sun, J. 2026. Prob-
+Psychometrika, 12(2): 153–157.                                  Guard: Probabilistic Runtime Monitoring for LLM Agent
+Meng, Q.; Zhang, X.; Ren, Z.; and Visser, J. 2026. EviACT:      Safety. arXiv:2508.00500.
+An Evidence-to-Action Framework for Agentic Program Re-         Wang, X.; Li, B.; Song, Y.; Xu, F. F.; Tang, X.; Zhuge, M.;
+pair. CoRR, abs/2605.27238.                                     Pan, J.; Song, Y.; Li, B.; Singh, J.; Tran, H. H.; Li, F.; Ma, R.;
+Miculicich, L.; Parmar, M.; Palangi, H.; Dvijotham, K. D.;      Zheng, M.; Qian, B.; Shao, Y.; Muennighoff, N.; Zhang, Y.;
+Montanari, M.; Pfister, T.; and Le, L. T. 2025. VeriGuard:      Hui, B.; and Lin, J. 2025b. OpenHands: An Open Platform
+Enhancing LLM Agent Safety via Verified Code Generation.        for AI Software Developers as Generalist Agents. In The
+CoRR, abs/2510.05156.                                           Thirteenth International Conference on Learning Represen-
+Minimax. 2026. MiniMax M2.5. https://www.minimax.io/            tations, ICLR 2025, Singapore, April 24-28, 2025. OpenRe-
+news/minimax-m25/.                                              view.net.
+Mündler, N.; Müller, M. N.; He, J.; and Vechev, M. T. 2024.     Weld, D. S. 1994. An Introduction to Least Commitment
+SWT-Bench: Testing and Validating Real-World Bug-Fixes          Planning. AI Mag., 15(4): 27–61.
+with Code Agents. In Globersons, A.; Mackey, L.; Belgrave,      Xi, Z.; Liao, C.; Li, G.; Zhang, Z.; Chen, W.; Wang, B.; Jin,
+D.; Fan, A.; Paquet, U.; Tomczak, J. M.; and Zhang, C., eds.,   S.; Zhou, Y.; Guan, J.; Wu, W.; Ji, T.; Gui, T.; Zhang, Q.;
+Advances in Neural Information Processing Systems 37: An-       and Huang, X. 2026. AgentPRM: Process Reward Models
+nual Conference on Neural Information Processing Systems        for LLM Agents via Step-Wise Promise and Progress. In
+2024, NeurIPS 2024, Vancouver, BC, Canada, December 10          Hacid, H.; Maarek, Y.; Bonchi, F.; Guy, I.; and Yilmaz, E.,
+- 15, 2024.                                                     eds., Proceedings of the ACM Web Conference 2026, WWW
+OpenAI. 2026a. Codex CLI. https://github.com/openai/            2026, Dubai, United Arab Emirates, originally scheduled for
+codex.                                                          April 13-17, 2026, rescheduled for June 29 - July 3, 2026,
+OpenAI. 2026b. OpenAI GPT-5 System Card. CoRR,                  4184–4195. ACM.
+abs/2601.03267.                                                 Xia, C. S.; Deng, Y.; Dunn, S.; and Zhang, L. 2025. De-
+Pabba, A.; Chen, S.; Mathai, A.; Chakraborty, A.; and Ray, B.   mystifying LLM-Based Software Engineering Agents. Proc.
+2025. REFINE: Enhancing Program Repair Agents through           ACM Softw. Eng., 2(FSE): 801–824.
+Context-Aware Patch Refinement. CoRR, abs/2510.03588.           Xiang, Z.; Zheng, L.; Li, Y.; Hong, J.; Li, Q.; Xie, H.;
+Rebedea, T.; Dinu, R.; Sreedhar, M. N.; Parisien, C.; and       Zhang, J.; Xiong, Z.; Xie, C.; Yang, C.; Song, D.; and Li, B.
+Cohen, J. 2023. NeMo Guardrails: A Toolkit for Control-         2025. GuardAgent: Safeguard LLM Agents via Knowledge-
+lable and Safe LLM Applications with Programmable Rails.        Enabled Reasoning. In Singh, A.; Fazel, M.; Hsu, D.;
+In Feng, Y.; and Lefever, E., eds., Proceedings of the 2023     Lacoste-Julien, S.; Berkenkamp, F.; Maharaj, T.; Wagstaff,
+Conference on Empirical Methods in Natural Language Pro-        K.; and Zhu, J., eds., Forty-second International Conference
+cessing, EMNLP 2023 - System Demonstrations, Singapore,         on Machine Learning, ICML 2025, Vancouver, BC, Canada,
+December 6-10, 2023, 431–445. Association for Computa-          July 13-19, 2025, volume 267 of Proceedings of Machine
+tional Linguistics.                                             Learning Research. PMLR / OpenReview.net.
+Shinn, N.; Cassano, F.; Gopinath, A.; Narasimhan, K.; and       Yang, J.; Jimenez, C. E.; Wettig, A.; Lieret, K.; Yao, S.;
+Yao, S. 2023. Reflexion: language agents with verbal rein-      Narasimhan, K.; and Press, O. 2024. SWE-agent: Agent-
+forcement learning. In Oh, A.; Naumann, T.; Globerson, A.;      Computer Interfaces Enable Automated Software Engineer-
+Saenko, K.; Hardt, M.; and Levine, S., eds., Advances in Neu-   ing. In Advances in Neural Information Processing Systems
+ral Information Processing Systems 36: Annual Conference        (NeurIPS).
+on Neural Information Processing Systems 2023, NeurIPS          Yao, S.; Zhao, J.; Yu, D.; Du, N.; Shafran, I.; Narasimhan,
+2023, New Orleans, LA, USA, December 10 - 16, 2023.             K. R.; and Cao, Y. 2023. ReAct: Synergizing Reasoning and
+Acting in Language Models. In The Eleventh International
+Conference on Learning Representations, ICLR 2023, Kigali,
+Rwanda, May 1-5, 2023. OpenReview.net.
+Zhang, Q.; Zheng, Y.; Shang, Y.; Sun, W.; Hu, H.; Fang, C.;
+Chen, Z.; and Xiao, L. 2026a. ReProAgent: Tool-Augmented
+Multi-Stage Agentic Generation of Bug Reproduction Tests
+from Issue Reports. arXiv:2607.09123.
+Zhang, S.; Wang, Y.; Liang, J.; Shi, Y.; Zeng, W.; Wang,
+M.; He, S.; Xu, N.; Ye, S.; Cai, K.; and Gu, X. 2026b.
+SWE-Explore: Benchmarking How Coding Agents Explore
+Repositories. CoRR, abs/2606.07297.
+Zhang, Y.; Ruan, H.; Fan, Z.; and Roychoudhury, A. 2024.
+AutoCodeRover: Autonomous Program Improvement. In
+Christakis, M.; and Pradel, M., eds., Proceedings of the 33rd
+ACM SIGSOFT International Symposium on Software Test-
+ing and Analysis, ISSTA 2024, Vienna, Austria, September
+16-20, 2024, 1592–1604. ACM.

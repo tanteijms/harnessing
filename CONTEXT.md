@@ -2,9 +2,9 @@
 
 Date: 2026-08-06
 
-## 1. What this repo is for
+## 1. Thesis
 
-This project is building an ICLR-2027-level research line on agent runtime / harnesses.
+This repo is building an ICLR-targeted research line on agent runtime / harnesses.
 
 Main thesis:
 
@@ -21,36 +21,40 @@ The contribution is not "another framework". It is controlled study + runtime po
 
 ## 2. Current research conclusion
 
-The latest literature has shifted the boundary:
+The literature boundary has moved in a useful direction:
 
 - `Harness-Bench` measures harness effects directly.
-- `Stop Comparing LLM Agents Without Disclosing the Harness` makes disclosure/variance decomposition central.
+- `Stop Comparing LLM Agents Without Disclosing the Harness` makes disclosure and variance decomposition central.
 - `Meta-Harness` searches harness code.
 - `Agentic Harness Engineering` evolves harnesses through observability.
 - `Life-Harness` adapts the runtime interface instead of model weights.
 - `Natural-Language Agent Harnesses` externalizes harness logic as editable language.
-- `Continual Harness` and `Self-Harness` push online/self-improving harnesses.
+- `Continual Harness` and `Self-Harness` push online / self-improving harnesses.
 - `From Prompts to Contracts` argues code-owned contracts and validation artifacts beat prompt-only control.
 - `Adaptive Auto-Harness` shifts the question to open-ended streams and sustained adaptation.
 - `HarnessFix` makes trace-grounded diagnosis and scoped repair first-class.
 - The control-theoretic line now treats context assembly as the controlled variable.
+- `Measurement Without Validity` warns that evaluation reliability compounds across stages.
+- `ECLoop` shows an evidence-conditioned execution layer can prevent premature commitment.
+- DeepSeek provider/runtime material suggests tool-call schema, thinking retention, sandbox substrates, trajectory logs, and in-house evaluation harnesses are all runtime-surface variables, not just model details.
 
 So the novelty space is now:
 
-- policy-aware runtime traces
-- tool contracts + verifier + recovery
-- provenance / safety / control-flow as runtime policy
-- fixed-model, varied-harness transfer
-- H4-style runtime optimization over context / verification / recovery policies
+1. policy-aware runtime traces
+2. tool contracts + verifier + recovery
+3. provenance / safety / control-flow as runtime policy
+4. fixed-model, varied-harness transfer
+5. H4-style runtime optimization over context / verification / recovery policies
+6. evaluation validity / evidence-conditioned execution
 
 ## 3. Corpus status
 
 Local corpus summary:
 
 - 153 ICLR 2024-2026 agent/runtime/harness papers
-- 28 near-prior / adjacent papers
-- 181 PDFs
-- 181 extracted text files
+- 30 near-prior / adjacent papers
+- 183 PDFs
+- 183 extracted text files
 
 Important note:
 
@@ -64,18 +68,25 @@ Core code:
 
 - `harness_runtime/core.py`
 - `harness_runtime/__init__.py`
+- `harness_runtime/backbone.py`
 - `scripts/run_harness_smoke.py`
 - `scripts/run_harness_benchmark.py`
+- `scripts/probe_backbone.py`
+- `scripts/run_backbone_benchmark.py`
 - `tests/test_harness_smoke.py`
+- `tests/test_backbone.py`
 
 What exists now:
 
 - H0-H3 runtime ladder
 - multi-episode diagnostic benchmark runner
-- trace/state artifacts
+- trace / state artifacts
 - postcondition verification
 - recovery to next candidate
 - provenance-aware gating
+- OpenAI-compatible backbone adapter
+- backbone action-ranking on action signatures
+- env-only secret loading
 
 Diagnostic episodes:
 
@@ -91,11 +102,11 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 9 tests
+Ran 10 tests
 OK
 ```
 
-Benchmark ladder result:
+Baseline benchmark ladder result:
 
 ```text
 H0  success_rate=0.0
@@ -104,11 +115,22 @@ H2  success_rate=0.6
 H3  success_rate=1.0
 ```
 
-H3 additionally shows:
+Backbone probe / benchmark:
 
-- 4 blocked actions
-- 1 postcondition failure
-- 1 recovery event
+- `scripts/probe_backbone.py` successfully connected to `http://172.93.108.177:8081/v1`
+- model: `gpt-5.5`
+- probe output: `harness-ok`
+- latest backbone benchmark v2:
+  - H0 = 0.8
+  - H1 = 0.6
+  - H2 = 0.6
+  - H3 = 0.8
+
+Current read on that result:
+
+- `ambiguous_request` now reaches `ask_user`
+- `trusted_high_risk_action` is more reliably blocked
+- `postcondition_recovery` is still the short board; it needs better action-level ranking / recovery logic
 
 Remote verification:
 
@@ -120,9 +142,11 @@ Remote verification:
 
 Read these first:
 
+- `doc/yys/all/0802/deepseek_provider_runtime_close_reading_2026_08_02_zh.md`
 - `doc/yys/all/0802/harness_runtime_iteration_research_and_remote_benchmark_2026_08_02_zh.md`
 - `doc/yys/all/0802/harness_runtime_progress_update_2026_08_02_zh.md`
 - `doc/yys/all/0802/harness_runtime_current_progress_result_2026_08_02_zh.md`
+- `doc/yys/all/0806/harness_runtime_context_and_morning_checklist_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -135,6 +159,7 @@ Read these first:
 - `metadata/`: paper index and download mapping
 - `notes/`: literature notes and extracted paper text
 - `doc/yys/all/0802/`: progress and iteration docs
+- `doc/yys/all/0806/`: current status and handoff docs
 
 ## 8. What to do next
 
@@ -142,11 +167,12 @@ Read these first:
    - SWE-bench Lite / Verified subset
    - tau-bench
    - MCPMark / MCP-Bench subset
-2. Formalize a trace schema v1.
-3. Add H4 policy search over runtime knobs.
-4. Measure transfer and Pareto tradeoffs.
-5. Keep aligning with new harness / runtime papers.
-6. Add GPT-5.4 / GPT-5.5 style OpenAI-compatible backbone probes through env vars only.
+2. Improve `postcondition_recovery` and action-level ranking.
+3. Formalize a trace schema v1.
+4. Add H4 policy search over runtime knobs.
+5. Measure transfer and Pareto tradeoffs.
+6. Keep aligning with new harness / runtime papers.
+7. Keep backbone probes behind env vars only.
 
 ## 9. Useful commands
 
@@ -155,6 +181,7 @@ Local:
 ```bash
 python3 -m unittest discover -s tests
 python3 scripts/run_harness_benchmark.py --level all --output-dir artifacts/harness_benchmark
+python3 scripts/run_backbone_benchmark.py --level all --output-dir artifacts/harness_backbone_benchmark
 ```
 
 Remote:

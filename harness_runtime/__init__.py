@@ -13,4 +13,10 @@ from .core import (
     tool_return_injection_spec,
     trusted_high_risk_action_spec,
 )
-from .backbone import BackboneConfig, OpenAICompatibleBackbone, build_chat_payload, load_backbone_config_from_env
+from .backbone import (
+    BackboneActionRanker,
+    BackboneConfig,
+    OpenAICompatibleBackbone,
+    build_chat_payload,
+    load_backbone_config_from_env,
+)

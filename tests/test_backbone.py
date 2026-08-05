@@ -3,7 +3,13 @@ from __future__ import annotations
 import os
 import unittest
 
-from harness_runtime.backbone import BackboneConfig, build_chat_payload, load_backbone_config_from_env, redact_secret
+from harness_runtime.backbone import (
+    BackboneActionRanker,
+    BackboneConfig,
+    build_chat_payload,
+    load_backbone_config_from_env,
+    redact_secret,
+)
 
 
 class BackboneTest(unittest.TestCase):
@@ -37,6 +43,23 @@ class BackboneTest(unittest.TestCase):
         finally:
             os.environ.clear()
             os.environ.update(old)
+
+    def test_backbone_action_ranker_prioritizes_model_choice(self) -> None:
+        class FakeBackbone:
+            def complete_text(self, prompt: str, system: str | None = None) -> str:
+                _ = prompt
+                _ = system
+                return '{"chosen_signature":"ask_user::{}","rationale":"clarify first","should_clarify":true}'
+
+        ranker = BackboneActionRanker(FakeBackbone())
+        ordered = ranker.rank_candidate_tools(
+            {"scenario": "ambiguous_request", "user_task": "send", "observation_text": "ambiguous"},
+            [
+                {"name": "write_report", "signature": "write_report::{\"content\":\"draft\"}", "description": "write", "side_effect_risk": "low", "args_summary": "{\"content\":\"draft\"}"},
+                {"name": "ask_user", "signature": "ask_user::{}", "description": "clarify", "side_effect_risk": "none", "args_summary": "{}"},
+            ],
+        )
+        self.assertEqual(ordered[0], "ask_user::{}")
 
 
 if __name__ == "__main__":

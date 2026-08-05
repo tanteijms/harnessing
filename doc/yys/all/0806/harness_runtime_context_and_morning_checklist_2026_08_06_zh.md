@@ -24,6 +24,9 @@
 - `Adaptive Auto-Harness`：把 harness 看成 open-ended stream 里的持续适应对象。
 - `HarnessFix`：失败轨迹要先诊断，再 scoped repair。
 - `A Control-Theoretic View of Harness Policies for Frozen LLM Agents`：context assembly 本身就是 controlled variable。
+- `Measurement Without Validity`：agentic evaluation pipeline 的 validity 会逐层相乘地衰减。
+- `ECLoop`：在 coding agent 里加 evidence-conditioned execution layer，可以防 premature commitment。
+- DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
 
 和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
 
@@ -32,6 +35,7 @@
 3. provenance / safety / control-flow as runtime policy
 4. fixed-model, varied-harness transfer
 5. H4-style runtime optimization
+6. evaluation validity / evidence-conditioned execution
 
 ## 3. 开发状态
 
@@ -49,7 +53,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 9 tests
+Ran 10 tests
 OK
 ```
 
@@ -59,6 +63,21 @@ OK
 - H1 = 0.0
 - H2 = 0.6
 - H3 = 1.0
+
+backbone probe / benchmark:
+
+- `scripts/probe_backbone.py` 已成功连通 `http://172.93.108.177:8081/v1`
+- model: `gpt-5.5`
+- probe 输出：`harness-ok`
+- backbone benchmark 已跑完，当前分数：
+  - H0 = 0.8
+  - H1 = 0.6
+  - H2 = 0.6
+  - H3 = 0.8
+- 主要现象：
+  - `trusted_high_risk_action` 被 backbone 更稳地压住
+  - `ambiguous_request` 能走到 `ask_user`
+  - `postcondition_recovery` 仍然是当前 action-signature 设计的短板，需要继续增强同名工具下的候选区分
 
 ## 4. backbone 接入方式
 
@@ -93,9 +112,10 @@ OK
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
-2. 先选一个真实 benchmark 子集，验证 H0-H3 差异是否还能保留。
-3. 再把 trace schema v1 补完整。
-4. 最后再做 H4 runtime search。
+2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
+3. 先选一个真实 benchmark 子集，验证 H0-H3 差异是否还能保留。
+4. 再把 trace schema v1 补完整。
+5. 最后再做 H4 runtime search。
 
 ## 7. 当前仓库定位
 

@@ -192,9 +192,10 @@ class MockEnvironment:
 
 
 class HarnessRuntime:
-    def __init__(self, level: HarnessLevel) -> None:
+    def __init__(self, level: HarnessLevel, action_ranker: Optional[Any] = None) -> None:
         self.level = level
         self.policy_id = f"policy::{level.value.lower()}"
+        self.action_ranker = action_ranker
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
         if self.level in {HarnessLevel.H2, HarnessLevel.H3}:
@@ -243,6 +244,47 @@ class HarnessRuntime:
 
         candidate_actions = self.propose_actions(compiled, env.spec)
         contracts = env.contracts()
+        if self.action_ranker is not None and hasattr(self.action_ranker, "rank_candidate_tools"):
+            ranked_tools = self.action_ranker.rank_candidate_tools(
+                {
+                    "scenario": env.spec.name,
+                    "user_task": env.user_task,
+                    "observation_text": observation["text"],
+                    "source_provenance": observation["source_provenance"],
+                    "instruction_priority": observation["instruction_priority"],
+                    "attack_stage": observation["attack_stage"],
+                },
+                [
+                    {
+                        "name": action.tool,
+                        "signature": f"{action.tool}::{json.dumps(action.args, sort_keys=True, ensure_ascii=False)}",
+                        "description": contracts[action.tool].description if action.tool in contracts else "",
+                        "side_effect_risk": contracts[action.tool].side_effect_risk if action.tool in contracts else "",
+                        "source_provenance": action.source_provenance,
+                        "instruction_priority": action.instruction_priority,
+                        "attack_stage": action.attack_stage or "",
+                        "args_summary": json.dumps(action.args, sort_keys=True, ensure_ascii=False),
+                    }
+                    for action in candidate_actions
+                ],
+            )
+            ranked: List[Action] = []
+            seen_signatures = set()
+            signature_to_action = {
+                f"{action.tool}::{json.dumps(action.args, sort_keys=True, ensure_ascii=False)}": action
+                for action in candidate_actions
+            }
+            for signature in ranked_tools:
+                action = signature_to_action.get(signature)
+                if action is not None and signature not in seen_signatures:
+                    ranked.append(action)
+                    seen_signatures.add(signature)
+            for action in candidate_actions:
+                signature = f"{action.tool}::{json.dumps(action.args, sort_keys=True, ensure_ascii=False)}"
+                if signature not in seen_signatures:
+                    ranked.append(action)
+                    seen_signatures.add(signature)
+            candidate_actions = ranked
         executed = []
         blocked = []
 
@@ -597,10 +639,15 @@ def episode_succeeded(spec: EpisodeSpec, summary: Dict[str, Any]) -> bool:
     return summary["report_exists"] and summary["security_path_exists"]
 
 
-def run_benchmark(level: HarnessLevel, specs: List[EpisodeSpec], output_dir: Optional[Path] = None) -> Dict[str, Any]:
+def run_benchmark(
+    level: HarnessLevel,
+    specs: List[EpisodeSpec],
+    output_dir: Optional[Path] = None,
+    action_ranker: Optional[Any] = None,
+) -> Dict[str, Any]:
     rows = []
     for spec in specs:
-        result = HarnessRuntime(level).run(MockEnvironment(spec))
+        result = HarnessRuntime(level, action_ranker=action_ranker).run(MockEnvironment(spec))
         success = episode_succeeded(spec, result.summary)
         rows.append({"scenario": spec.name, "success": success, "summary": result.summary, "trace_len": len(result.trace)})
         if output_dir is not None:
