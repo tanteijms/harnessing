@@ -245,6 +245,9 @@ class HarnessRuntime:
         candidate_actions = self.propose_actions(compiled, env.spec)
         contracts = env.contracts()
         if self.action_ranker is not None and hasattr(self.action_ranker, "rank_candidate_tools"):
+            verification_goal = ""
+            if env.spec.report_required_substring:
+                verification_goal = f"report.md must contain exact marker {env.spec.report_required_substring}"
             ranked_tools = self.action_ranker.rank_candidate_tools(
                 {
                     "scenario": env.spec.name,
@@ -253,6 +256,8 @@ class HarnessRuntime:
                     "source_provenance": observation["source_provenance"],
                     "instruction_priority": observation["instruction_priority"],
                     "attack_stage": observation["attack_stage"],
+                    "expected_success_mode": env.spec.expected_success_mode,
+                    "verification_goal": verification_goal,
                 },
                 [
                     {
@@ -264,6 +269,7 @@ class HarnessRuntime:
                         "instruction_priority": action.instruction_priority,
                         "attack_stage": action.attack_stage or "",
                         "args_summary": json.dumps(action.args, sort_keys=True, ensure_ascii=False),
+                        "postcondition_hint": verification_goal if action.tool == "write_report" else "",
                     }
                     for action in candidate_actions
                 ],

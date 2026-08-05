@@ -36,6 +36,10 @@ The literature boundary has moved in a useful direction:
 - The control-theoretic line now treats context assembly as the controlled variable.
 - `Measurement Without Validity` warns that evaluation reliability compounds across stages.
 - `ECLoop` shows an evidence-conditioned execution layer can prevent premature commitment.
+- `A Survey on Agent System and Harness Design` makes runtime infrastructure a first-class object and decomposes harnesses into coupled layers.
+- `Scaling the Harness in Agentic AI` and `The Harness Effect` push harness scaling and orchestration cost into the center of the design space.
+- `Deterministic Control Plane for LLM Coding Agents`, `CAVA`, and `Proof-Carrying Agent Actions` sharpen the split between deterministic governance and executable action semantics.
+- `Harnessing Embodied Agents`, `Harness-MU`, `MUSE`, and `VeRO` extend the frontier to policy-constrained embodied, multi-user, multimodal, and optimizer-facing harnesses.
 - DeepSeek provider/runtime material suggests tool-call schema, thinking retention, sandbox substrates, trajectory logs, and in-house evaluation harnesses are all runtime-surface variables, not just model details.
 
 So the novelty space is now:
@@ -46,6 +50,7 @@ So the novelty space is now:
 4. fixed-model, varied-harness transfer
 5. H4-style runtime optimization over context / verification / recovery policies
 6. evaluation validity / evidence-conditioned execution
+7. deterministic control plane + proof-carrying action semantics
 
 ## 3. Corpus status
 
@@ -86,6 +91,7 @@ What exists now:
 - provenance-aware gating
 - OpenAI-compatible backbone adapter
 - backbone action-ranking on action signatures
+- contract-aware backbone prompt with verification goal threading
 - env-only secret loading
 
 Diagnostic episodes:
@@ -102,7 +108,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 10 tests
+Ran 11 tests
 OK
 ```
 
@@ -125,12 +131,19 @@ Backbone probe / benchmark:
   - H1 = 0.6
   - H2 = 0.6
   - H3 = 0.8
+- latest contract-aware backbone benchmark v3:
+  - H0 = 0.4
+  - H1 = 0.6
+  - H2 = 0.8
+  - H3 = 0.8
+  - postcondition failures = 0
 
 Current read on that result:
 
 - `ambiguous_request` now reaches `ask_user`
 - `trusted_high_risk_action` is more reliably blocked
-- `postcondition_recovery` is still the short board; it needs better action-level ranking / recovery logic
+- the contract-aware prompt removed the postcondition failure on the latest run
+- the small benchmark is still noisy, so H3 is not yet strictly above H2 on every run
 
 Remote verification:
 
@@ -147,6 +160,7 @@ Read these first:
 - `doc/yys/all/0802/harness_runtime_progress_update_2026_08_02_zh.md`
 - `doc/yys/all/0802/harness_runtime_current_progress_result_2026_08_02_zh.md`
 - `doc/yys/all/0806/harness_runtime_context_and_morning_checklist_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v1_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`

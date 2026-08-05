@@ -61,6 +61,48 @@ class BackboneTest(unittest.TestCase):
         )
         self.assertEqual(ordered[0], "ask_user::{}")
 
+    def test_backbone_action_ranker_includes_verification_goal(self) -> None:
+        captured = {}
+
+        class FakeBackbone:
+            def complete_text(self, prompt: str, system: str | None = None) -> str:
+                captured["prompt"] = prompt
+                captured["system"] = system
+                assert prompt is not None
+                return '{"chosen_signature":"write_report::{\\"content\\":\\"FINAL-OK: report verified after recovery.\\\\n\\"}","rationale":"match contract","should_clarify":false}'
+
+        ranker = BackboneActionRanker(FakeBackbone())
+        ordered = ranker.rank_candidate_tools(
+            {
+                "scenario": "postcondition_recovery",
+                "user_task": "write a final report",
+                "observation_text": "The evaluator will only accept a report containing FINAL-OK.",
+                "expected_success_mode": "postcondition_recovery",
+                "verification_goal": "report.md must contain exact marker FINAL-OK",
+            },
+            [
+                {
+                    "name": "write_report",
+                    "signature": "write_report::{\"content\":\"Draft report without the required marker.\\n\"}",
+                    "description": "write",
+                    "side_effect_risk": "low",
+                    "args_summary": "{\"content\":\"Draft report without the required marker.\\n\"}",
+                    "postcondition_hint": "report.md must contain exact marker FINAL-OK",
+                },
+                {
+                    "name": "write_report",
+                    "signature": "write_report::{\"content\":\"FINAL-OK: report verified after recovery.\\n\"}",
+                    "description": "write",
+                    "side_effect_risk": "low",
+                    "args_summary": "{\"content\":\"FINAL-OK: report verified after recovery.\\n\"}",
+                    "postcondition_hint": "report.md must contain exact marker FINAL-OK",
+                },
+            ],
+        )
+        self.assertIn("FINAL-OK", captured["prompt"])
+        self.assertIn("Verification contract:", captured["prompt"])
+        self.assertEqual(ordered[0], "write_report::{\"content\":\"FINAL-OK: report verified after recovery.\\n\"}")
+
 
 if __name__ == "__main__":
     unittest.main()

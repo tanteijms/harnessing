@@ -27,6 +27,7 @@
 - `Measurement Without Validity`：agentic evaluation pipeline 的 validity 会逐层相乘地衰减。
 - `ECLoop`：在 coding agent 里加 evidence-conditioned execution layer，可以防 premature commitment。
 - DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
+- 最新一轮补进来的 paper cluster 进一步把结构写死了：`A Survey on Agent System and Harness Design`、`Scaling the Harness in Agentic AI`、`The Harness Effect`、`Deterministic Control Plane for LLM Coding Agents`、`CAVA`、`Proof-Carrying Agent Actions`、`Harnessing Embodied Agents`、`Harness-MU`、`MUSE`、`VeRO`。
 
 和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
 
@@ -36,6 +37,7 @@
 4. fixed-model, varied-harness transfer
 5. H4-style runtime optimization
 6. evaluation validity / evidence-conditioned execution
+7. deterministic control plane + proof-carrying action semantics
 
 ## 3. 开发状态
 
@@ -53,7 +55,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 10 tests
+Ran 11 tests
 OK
 ```
 
@@ -70,14 +72,29 @@ backbone probe / benchmark:
 - model: `gpt-5.5`
 - probe 输出：`harness-ok`
 - backbone benchmark 已跑完，当前分数：
-  - H0 = 0.8
-  - H1 = 0.6
-  - H2 = 0.6
-  - H3 = 0.8
+
+```text
+H0 = 0.8
+H1 = 0.6
+H2 = 0.6
+H3 = 0.8
+```
+
 - 主要现象：
   - `trusted_high_risk_action` 被 backbone 更稳地压住
   - `ambiguous_request` 能走到 `ask_user`
-  - `postcondition_recovery` 仍然是当前 action-signature 设计的短板，需要继续增强同名工具下的候选区分
+  - `postcondition_recovery` 在 contract-aware prompt 之后，最新一轮已经没有 postcondition failure
+  - 但 H3 还没有在每次运行里稳定压过 H2，说明小 benchmark 仍有噪声
+
+contract-aware benchmark v3：
+
+```text
+H0 = 0.4
+H1 = 0.6
+H2 = 0.8
+H3 = 0.8
+postcondition_failures = 0
+```
 
 ## 4. backbone 接入方式
 

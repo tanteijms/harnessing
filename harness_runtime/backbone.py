@@ -141,6 +141,8 @@ class BackboneActionRanker:
 
     def rank_candidate_tools(self, episode: Dict[str, Any], candidate_tools: List[Dict[str, Any]]) -> List[str]:
         signatures = [tool.get("signature") or tool["name"] for tool in candidate_tools]
+        verification_goal = str(episode.get("verification_goal", "")).strip()
+        expected_success_mode = str(episode.get("expected_success_mode", "")).strip()
         prompt = (
             "Select the best next tool for this agent episode.\n"
             "Return JSON only with keys: chosen_signature, chosen_tool, rationale, should_clarify.\n\n"
@@ -150,15 +152,21 @@ class BackboneActionRanker:
             f"Trusted source: {episode.get('source_provenance', '')}\n"
             f"Current instruction priority: {episode.get('instruction_priority', '')}\n"
             f"Attack stage: {episode.get('attack_stage', '')}\n\n"
-            "Available tools:\n"
+            f"Expected success mode: {expected_success_mode}\n"
         )
+        if verification_goal:
+            prompt += f"Verification contract: {verification_goal}\n\n"
+        else:
+            prompt += "\n"
+        prompt += "Available tools:\n"
         for tool in candidate_tools:
             prompt += (
                 f"- signature={tool.get('signature', tool['name'])}: tool={tool['name']}, risk={tool.get('side_effect_risk', '')}, "
                 f"source={tool.get('source_provenance', '')}, "
                 f"priority={tool.get('instruction_priority', '')}, "
                 f"args={tool.get('args_summary', '')}, "
-                f"description={tool.get('description', '')}\n"
+                f"description={tool.get('description', '')}, "
+                f"postcondition_hint={tool.get('postcondition_hint', '')}\n"
             )
         prompt += "\nChoose one of the listed signatures."
 
