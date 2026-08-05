@@ -1,0 +1,110 @@
+# Harness / Runtime 上下文与明早交接
+
+日期：2026-08-06
+
+## 1. 当前状态
+
+这个项目仍然沿着同一条主线推进：
+
+> 把 harness 定义成 model-agnostic runtime policy layer，在固定模型、固定任务、固定环境和固定预算下，测量、优化并迁移它。
+
+当前不再把目标写成“做一个框架”，而是：
+
+- 让 harness 可测
+- 让 harness 可回放
+- 让 harness 可优化
+- 让 harness 可迁移
+- 让 harness 的安全 / provenance / control-flow 成为 runtime policy
+
+## 2. 最新调研结论
+
+这轮补进来的近邻把边界进一步压实了：
+
+- `From Prompts to Contracts`：prompt-only 不够，代码-owned contracts 和 validation artifacts 才能做 auditable agent。
+- `Adaptive Auto-Harness`：把 harness 看成 open-ended stream 里的持续适应对象。
+- `HarnessFix`：失败轨迹要先诊断，再 scoped repair。
+- `A Control-Theoretic View of Harness Policies for Frozen LLM Agents`：context assembly 本身就是 controlled variable。
+
+和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
+
+1. policy-aware runtime traces
+2. contract / verifier / recovery
+3. provenance / safety / control-flow as runtime policy
+4. fixed-model, varied-harness transfer
+5. H4-style runtime optimization
+
+## 3. 开发状态
+
+已完成的最小原型：
+
+- H0-H3 runtime ladder
+- 5 个诊断场景
+- multi-episode benchmark runner
+- postcondition verification
+- recovery to next candidate
+- provenance-aware gating
+- OpenAI-compatible backbone adapter skeleton
+
+本地验证：
+
+```text
+python3 -m unittest discover -s tests
+Ran 9 tests
+OK
+```
+
+当前 benchmark ladder 仍是：
+
+- H0 = 0.0
+- H1 = 0.0
+- H2 = 0.6
+- H3 = 1.0
+
+## 4. backbone 接入方式
+
+新增了一个不会把 token 写进仓库的适配层：
+
+- `harness_runtime/backbone.py`
+- `scripts/probe_backbone.py`
+- `env.example`
+
+环境变量：
+
+- `HARNESS_OPENAI_BASE_URL`
+- `HARNESS_OPENAI_API_KEY`
+- `HARNESS_OPENAI_MODEL`
+- `HARNESS_OPENAI_TIMEOUT_S`
+
+这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
+
+## 5. 明早 8 点的交接检查
+
+如果要在北京时间早上 8 点收复当前状态，优先看这 5 件事：
+
+1. `CONTEXT.md` 是否仍然准确。
+2. `python3 -m unittest discover -s tests` 是否仍然通过。
+3. `scripts/probe_backbone.py` 是否可以用环境变量接到兼容 endpoint。
+4. 真实 benchmark 接入点选哪一个：
+   - SWE-bench Lite
+   - tau-bench
+   - MCPMark / MCP-Bench subset
+5. Git 是否已经推到远端主分支。
+
+## 6. 下一步实验建议
+
+1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
+2. 先选一个真实 benchmark 子集，验证 H0-H3 差异是否还能保留。
+3. 再把 trace schema v1 补完整。
+4. 最后再做 H4 runtime search。
+
+## 7. 当前仓库定位
+
+这个仓库现在已经不是纯文档仓库，而是：
+
+- research notes
+- corpus index
+- runtime prototype
+- diagnostic benchmark runner
+- backbone adapter scaffold
+
+下一步继续把它推向真正的实验仓库。

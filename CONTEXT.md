@@ -1,6 +1,6 @@
 # Harness / Runtime Context
 
-Date: 2026-08-05
+Date: 2026-08-06
 
 ## 1. What this repo is for
 
@@ -30,6 +30,10 @@ The latest literature has shifted the boundary:
 - `Life-Harness` adapts the runtime interface instead of model weights.
 - `Natural-Language Agent Harnesses` externalizes harness logic as editable language.
 - `Continual Harness` and `Self-Harness` push online/self-improving harnesses.
+- `From Prompts to Contracts` argues code-owned contracts and validation artifacts beat prompt-only control.
+- `Adaptive Auto-Harness` shifts the question to open-ended streams and sustained adaptation.
+- `HarnessFix` makes trace-grounded diagnosis and scoped repair first-class.
+- The control-theoretic line now treats context assembly as the controlled variable.
 
 So the novelty space is now:
 
@@ -37,15 +41,16 @@ So the novelty space is now:
 - tool contracts + verifier + recovery
 - provenance / safety / control-flow as runtime policy
 - fixed-model, varied-harness transfer
+- H4-style runtime optimization over context / verification / recovery policies
 
 ## 3. Corpus status
 
 Local corpus summary:
 
 - 153 ICLR 2024-2026 agent/runtime/harness papers
-- 24 near-prior / adjacent papers
-- 177 PDFs
-- 177 extracted text files
+- 28 near-prior / adjacent papers
+- 181 PDFs
+- 181 extracted text files
 
 Important note:
 
@@ -86,7 +91,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 6 tests
+Ran 9 tests
 OK
 ```
 
@@ -141,6 +146,7 @@ Read these first:
 3. Add H4 policy search over runtime knobs.
 4. Measure transfer and Pareto tradeoffs.
 5. Keep aligning with new harness / runtime papers.
+6. Add GPT-5.4 / GPT-5.5 style OpenAI-compatible backbone probes through env vars only.
 
 ## 9. Useful commands
 
@@ -157,4 +163,3 @@ Remote:
 ssh xz-stu
 cd /mnt/0608/yanyishuo/harnessing-runtime
 ```
-
