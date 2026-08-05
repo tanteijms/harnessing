@@ -36,6 +36,7 @@ The literature boundary has moved in a useful direction:
 - The control-theoretic line now treats context assembly as the controlled variable.
 - `Measurement Without Validity` warns that evaluation reliability compounds across stages.
 - `ECLoop` shows an evidence-conditioned execution layer can prevent premature commitment.
+- `A Survey on Agent System and Harness Design` is the clean taxonomy anchor: observation, context, control, action, state, and verification/governance.
 - `Scaling the Harness in Agentic AI` shows harness scaling has its own bottlenecks: context governance, trustworthy memory, and dynamic skill routing.
 - `The Harness Effect` shows orchestration design directly sets token economics.
 - `AgentCheck` turns harnessing into a reproduce-intervene-mitigate workbench.

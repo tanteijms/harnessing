@@ -14,6 +14,15 @@
 2. harness 可以作为故障注入、重放、干预和修复的对象。
 3. harness 的治理和证据语义应该是确定性的、可审计的。
 
+`A Survey on Agent System and Harness Design` 是一个很好的 taxonomy anchor，它把 harness 的职责自然串成：
+
+- observation
+- context
+- control
+- action
+- state
+- verification / governance
+
 ## 2. 这轮核实过的最新近邻
 
 ### 2.1 `Scaling the Harness in Agentic AI`

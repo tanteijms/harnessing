@@ -26,6 +26,7 @@
 - `A Control-Theoretic View of Harness Policies for Frozen LLM Agents`：context assembly 本身就是 controlled variable。
 - `Measurement Without Validity`：agentic evaluation pipeline 的 validity 会逐层相乘地衰减。
 - `ECLoop`：在 coding agent 里加 evidence-conditioned execution layer，可以防 premature commitment。
+- `A Survey on Agent System and Harness Design`：是最干净的 taxonomy anchor，能把 observation、context、control、action、state、verification/governance 这几层串起来。
 - DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
 - 最新一轮我核实过的 paper cluster 进一步把结构写死了：`Scaling the Harness in Agentic AI`、`The Harness Effect`、`AgentCheck`、`A Deterministic Control Plane for LLM Coding Agents`、`Distributing Security Controls Through Harness Engineering`、`Two Confounds in Cross-Model Value Comparison`。
 - 还有一批更宽的 harness / multi-user / multimodal local-corpus 条目，我先保留为 provisional，等我逐个外部核实后再正式写进主结论。
