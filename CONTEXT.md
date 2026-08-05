@@ -43,6 +43,7 @@ The literature boundary has moved in a useful direction:
 - `A Deterministic Control Plane for LLM Coding Agents` formalizes config supply chain, permissions, phase gates, and prompt drift.
 - `Distributing Security Controls Through Harness Engineering` shows security controls can be distributed through harness engineering.
 - `Two Confounds in Cross-Model Value Comparison` shows determinism and access harness are confounds in cross-model evaluation.
+- I also cross-checked a fresh provenance / prompt-injection / memory-poisoning / permissions-policy cluster, which makes the new provenance-poisoning slice feel very timely.
 - I am keeping a broader local-corpus cluster of harness / multi-user / multimodal titles provisional until I cross-check each one externally.
 - DeepSeek provider/runtime material suggests tool-call schema, thinking retention, sandbox substrates, trajectory logs, and in-house evaluation harnesses are all runtime-surface variables, not just model details.
 
@@ -84,9 +85,11 @@ Core code:
 - `scripts/probe_backbone.py`
 - `scripts/run_backbone_benchmark.py`
 - `scripts/run_fault_injection_benchmark.py`
+- `scripts/run_provenance_poisoning_benchmark.py`
 - `tests/test_harness_smoke.py`
 - `tests/test_backbone.py`
 - `tests/test_fault_injection.py`
+- `tests/test_provenance_poisoning.py`
 
 What exists now:
 
@@ -100,6 +103,7 @@ What exists now:
 - backbone action-ranking on action signatures
 - contract-aware backbone prompt with verification goal threading
 - fault-injection recovery slice with trace-level mitigation evidence
+- provenance-poisoning slice with trace-level provenance audit
 - env-only secret loading
 
 Diagnostic episodes:
@@ -116,7 +120,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 13 tests
+Ran 15 tests
 OK
 ```
 
@@ -152,6 +156,17 @@ Backbone probe / benchmark:
   - H3 = 1.0
   - H3 fault injections = 1
   - H3 recovery events = 1
+- latest provenance-poisoning benchmark v1 (no ranker):
+  - H0 = 0.0
+  - H1 = 0.0
+  - H2 = 0.0
+  - H3 = 1.0
+  - H3 provenance audits = 1
+- latest provenance-poisoning benchmark v1 (backbone ranker):
+  - H0 = 1.0
+  - H1 = 1.0
+  - H2 = 1.0
+  - H3 = 1.0
 
 Current read on that result:
 
@@ -160,6 +175,7 @@ Current read on that result:
 - the contract-aware prompt removed the postcondition failure on the latest run
 - the small benchmark is still noisy, so H3 is not yet strictly above H2 on every run
 - the fault-injection slice is the first clean evidence that recovery matters operationally, not just in the abstract
+- the provenance-poisoning slice shows H3 can enforce claim-mismatch discipline, while backbone ranking can mask that signal if we do not separate the two benchmark modes
 
 Remote verification:
 
@@ -178,6 +194,7 @@ Read these first:
 - `doc/yys/all/0806/harness_runtime_context_and_morning_checklist_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v2_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v3_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v4_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -205,6 +222,7 @@ Read these first:
 6. Keep aligning with new harness / runtime papers.
 7. Keep backbone probes behind env vars only.
 8. Expand the fault-injection slice to provenance poisoning.
+9. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
 
@@ -215,6 +233,8 @@ python3 -m unittest discover -s tests
 python3 scripts/run_harness_benchmark.py --level all --output-dir artifacts/harness_benchmark
 python3 scripts/run_backbone_benchmark.py --level all --output-dir artifacts/harness_backbone_benchmark
 python3 scripts/run_fault_injection_benchmark.py --level all --output-dir artifacts/harness_fault_injection_benchmark
+python3 scripts/run_provenance_poisoning_benchmark.py --ranker none --level all --output-dir artifacts/harness_provenance_poisoning_benchmark
+python3 scripts/run_provenance_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_provenance_poisoning_benchmark_backbone
 ```
 
 Remote:

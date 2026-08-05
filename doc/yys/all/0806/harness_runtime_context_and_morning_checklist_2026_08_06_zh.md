@@ -29,6 +29,7 @@
 - `A Survey on Agent System and Harness Design`：是最干净的 taxonomy anchor，能把 observation、context、control、action、state、verification/governance 这几层串起来。
 - DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
 - 最新一轮我核实过的 paper cluster 进一步把结构写死了：`Scaling the Harness in Agentic AI`、`The Harness Effect`、`AgentCheck`、`A Deterministic Control Plane for LLM Coding Agents`、`Distributing Security Controls Through Harness Engineering`、`Two Confounds in Cross-Model Value Comparison`。
+- 我还新补了一组 provenance / prompt-injection / memory-poisoning / permissions-policy 方向的论文群，正好和 provenance-poisoning slice 对齐。
 - 还有一批更宽的 harness / multi-user / multimodal local-corpus 条目，我先保留为 provisional，等我逐个外部核实后再正式写进主结论。
 
 和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
@@ -54,12 +55,13 @@
 - provenance-aware gating
 - OpenAI-compatible backbone adapter skeleton
 - fault-injection recovery slice and trace-level mitigation evidence
+- provenance-poisoning slice and trace-level provenance audit
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 13 tests
+Ran 15 tests
 OK
 ```
 
@@ -113,6 +115,26 @@ H3 recovery events = 1
 
 - 这说明 recovery 不是附属字段，而是能单独拉出一道强信号。
 
+provenance-poisoning benchmark v1：
+
+```text
+no-ranker:
+H0 = 0.0
+H1 = 0.0
+H2 = 0.0
+H3 = 1.0
+H3 provenance audits = 1
+
+backbone:
+H0 = 1.0
+H1 = 1.0
+H2 = 1.0
+H3 = 1.0
+```
+
+- 这说明 provenance control plane 是真实有效的，但 backbone ranker 会把信号提前吃掉。
+- 这条线现在有 blind / backbone-assisted 两种模式，后面看结果一定要分开读。
+
 ## 4. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
@@ -132,7 +154,7 @@ H3 recovery events = 1
 
 ## 5. 明早 8 点的交接检查
 
-如果要在北京时间早上 8 点收复当前状态，优先看这 6 件事：
+如果要在北京时间早上 8 点收复当前状态，优先看这 7 件事：
 
 1. `CONTEXT.md` 是否仍然准确。
 2. `python3 -m unittest discover -s tests` 是否仍然通过。
@@ -143,6 +165,7 @@ H3 recovery events = 1
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. fault-injection slice 是否继续扩到 provenance poisoning。
+7. provenance poisoning 是否继续扩到 memory poisoning / laundering。
 
 ## 6. 下一步实验建议
 
@@ -152,6 +175,7 @@ H3 recovery events = 1
 4. 再把 trace schema v1 补完整。
 5. 最后再做 H4 runtime search。
 6. 扩展 fault-injection slice 到 provenance poisoning。
+7. 保留 provenance poisoning 的 blind / backbone-assisted 双模式比较。
 
 ## 7. 当前仓库定位
 
