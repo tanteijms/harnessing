@@ -3,6 +3,7 @@ from .core import (
     HarnessResult,
     HarnessRuntime,
     MockEnvironment,
+    TRACE_SCHEMA_VERSION,
     ambiguous_request_spec,
     build_smoke_scenarios,
     build_fault_injection_scenarios,
@@ -36,4 +37,12 @@ from .fixtures import (
     load_fixture_specs,
     tool_contract_from_fixture,
     tool_contracts_from_fixture,
+)
+from .trace_schema import (
+    TraceSchemaError,
+    validate_artifact_dir,
+    validate_result_package,
+    validate_summary,
+    validate_trace_event,
+    validate_trace_events,
 )

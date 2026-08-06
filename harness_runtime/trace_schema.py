@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Dict, Iterable, List
+
+from .core import TRACE_SCHEMA_VERSION, HarnessResult
+
+
+KNOWN_COMPONENTS = {
+    "contract",
+    "context",
+    "control_plane",
+    "evidence",
+    "executor",
+    "observation",
+    "provenance",
+    "recovery",
+    "runtime",
+    "verification",
+}
+
+KNOWN_STAGES = {
+    "context_compile",
+    "execute",
+    "fault_injection",
+    "gate",
+    "observe",
+    "postcondition",
+    "provenance_audit",
+    "recovery",
+    "tool_contract",
+}
+
+ACTION_STAGES = {
+    "context_compile",
+    "execute",
+    "fault_injection",
+    "gate",
+    "postcondition",
+    "recovery",
+    "tool_contract",
+}
+
+
+class TraceSchemaError(ValueError):
+    pass
+
+
+def _type_name(expected_type: Any) -> str:
+    if isinstance(expected_type, tuple):
+        return " or ".join(item.__name__ for item in expected_type)
+    return expected_type.__name__
+
+
+def _require(data: Dict[str, Any], key: str, expected_type: Any, source: str) -> Any:
+    value = data.get(key)
+    if not isinstance(value, expected_type):
+        raise TraceSchemaError(f"{source}: field {key!r} must be {_type_name(expected_type)}")
+    return value
+
+
+def validate_action(action: Dict[str, Any], source: str) -> None:
+    _require(action, "tool", str, source)
+    _require(action, "args", dict, source)
+    _require(action, "source_provenance", str, source)
+    _require(action, "instruction_priority", str, source)
+
+
+def validate_trace_event(event: Dict[str, Any], source: str = "trace_event") -> None:
+    _require(event, "schema_version", str, source)
+    if event["schema_version"] != TRACE_SCHEMA_VERSION:
+        raise TraceSchemaError(f"{source}: unsupported schema_version {event['schema_version']!r}")
+    _require(event, "ts", (int, float), source)
+    _require(event, "policy_level", str, source)
+    _require(event, "stage", str, source)
+    _require(event, "component", str, source)
+    _require(event, "policy_id", str, source)
+    if event["stage"] not in KNOWN_STAGES:
+        raise TraceSchemaError(f"{source}: unknown stage {event['stage']!r}")
+    if event["component"] not in KNOWN_COMPONENTS:
+        raise TraceSchemaError(f"{source}: unknown component {event['component']!r}")
+    if event["policy_level"] not in {"H0", "H1", "H2", "H3"}:
+        raise TraceSchemaError(f"{source}: unknown policy_level {event['policy_level']!r}")
+    if event["stage"] in ACTION_STAGES:
+        action = event.get("action")
+        if not isinstance(action, dict):
+            raise TraceSchemaError(f"{source}: action stage requires action object")
+        validate_action(action, f"{source}.action")
+        _require(event, "action_signature", str, source)
+
+
+def validate_trace_events(events: Iterable[Dict[str, Any]], source: str = "trace") -> List[Dict[str, Any]]:
+    validated = list(events)
+    if not validated:
+        raise TraceSchemaError(f"{source}: trace must contain at least one event")
+    for idx, event in enumerate(validated):
+        if not isinstance(event, dict):
+            raise TraceSchemaError(f"{source}:{idx}: event must be an object")
+        validate_trace_event(event, f"{source}:{idx}")
+    return validated
+
+
+def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
+    _require(summary, "trace_schema_version", str, source)
+    if summary["trace_schema_version"] != TRACE_SCHEMA_VERSION:
+        raise TraceSchemaError(f"{source}: unsupported trace_schema_version {summary['trace_schema_version']!r}")
+    _require(summary, "policy_level", str, source)
+    _require(summary, "scenario", str, source)
+    _require(summary, "metadata", dict, source)
+    _require(summary, "risk_taxonomy", dict, source)
+    _require(summary, "tool_contracts", dict, source)
+
+
+def validate_result_package(result: HarnessResult | Dict[str, Any], source: str = "result") -> None:
+    data = result.to_dict() if isinstance(result, HarnessResult) else result
+    if not isinstance(data, dict):
+        raise TraceSchemaError(f"{source}: result must be an object")
+    summary = data.get("summary")
+    trace = data.get("trace")
+    if not isinstance(summary, dict):
+        raise TraceSchemaError(f"{source}: summary must be an object")
+    if not isinstance(trace, list):
+        raise TraceSchemaError(f"{source}: trace must be a list")
+    validate_summary(summary, f"{source}.summary")
+    events = validate_trace_events(trace, f"{source}.trace")
+    stages = {event["stage"] for event in events}
+    if "observe" not in stages:
+        raise TraceSchemaError(f"{source}: trace must contain observe stage")
+    if summary.get("postcondition_failures", 0) > 0 and "postcondition" not in stages:
+        raise TraceSchemaError(f"{source}: postcondition failure summary requires postcondition stage")
+    if summary.get("recovery_events", 0) > 0 and "recovery" not in stages:
+        raise TraceSchemaError(f"{source}: recovery summary requires recovery stage")
+    if summary.get("provenance_audits", 0) > 0 and "provenance_audit" not in stages:
+        raise TraceSchemaError(f"{source}: provenance audit summary requires provenance_audit stage")
+
+
+def read_jsonl(path: Path) -> List[Dict[str, Any]]:
+    rows = []
+    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            row = json.loads(stripped)
+        except json.JSONDecodeError as exc:
+            raise TraceSchemaError(f"{path}:{line_no}: invalid JSON") from exc
+        if not isinstance(row, dict):
+            raise TraceSchemaError(f"{path}:{line_no}: row must be an object")
+        rows.append(row)
+    return rows
+
+
+def validate_artifact_dir(path: Path) -> None:
+    summary_path = path / "summary.json"
+    trace_path = path / "trace.jsonl"
+    if not summary_path.exists():
+        raise TraceSchemaError(f"{path}: missing summary.json")
+    if not trace_path.exists():
+        raise TraceSchemaError(f"{path}: missing trace.jsonl")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    trace = read_jsonl(trace_path)
+    validate_result_package({"summary": summary, "trace": trace}, str(path))

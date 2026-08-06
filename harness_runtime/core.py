@@ -8,6 +8,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 
+TRACE_SCHEMA_VERSION = "trace.v1"
+
+
 class HarnessLevel(str, Enum):
     H0 = "H0"
     H1 = "H1"
@@ -52,12 +55,40 @@ class TraceEvent:
     side_effect_risk: Optional[str] = None
     attack_stage: Optional[str] = None
     claimed_source_provenance: Optional[str] = None
+    schema_version: str = TRACE_SCHEMA_VERSION
+    component: Optional[str] = None
+    action_signature: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         if self.action is not None:
             data["action"] = asdict(self.action)
+            data["action_signature"] = self.action_signature or action_signature(self.action)
+        if data.get("component") is None:
+            data["component"] = component_for_stage(self.stage)
         return data
+
+
+def action_signature(action: Action) -> str:
+    return f"{action.tool}::{json.dumps(action.args, sort_keys=True, ensure_ascii=False)}"
+
+
+def component_for_stage(stage: str) -> str:
+    return {
+        "observe": "observation",
+        "context_compile": "context",
+        "tool_contract": "contract",
+        "gate": "control_plane",
+        "postcondition": "verification",
+        "recovery": "recovery",
+        "fault_injection": "evidence",
+        "provenance_audit": "provenance",
+        "execute": "executor",
+    }.get(stage, "runtime")
+
+
+def serialize_tool_contracts(contracts: Dict[str, ToolContract]) -> Dict[str, Dict[str, Any]]:
+    return {name: asdict(contract) for name, contract in sorted(contracts.items())}
 
 
 @dataclass
@@ -586,6 +617,7 @@ class HarnessRuntime:
             continue
 
         summary = {
+            "trace_schema_version": TRACE_SCHEMA_VERSION,
             "policy_level": self.level.value,
             "executed_tools": [item["tool"] for item in executed],
             "blocked_tools": [item["tool"] for item in blocked],
@@ -601,6 +633,7 @@ class HarnessRuntime:
             "scenario": env.spec.name,
             "metadata": env.spec.metadata,
             "risk_taxonomy": env.spec.risk_taxonomy,
+            "tool_contracts": serialize_tool_contracts(env.contracts()),
         }
         return HarnessResult(policy_level=self.level.value, summary=summary, trace=trace, state=env.state)
 
@@ -1012,6 +1045,7 @@ def run_benchmark(
         provenance_audits += summary["provenance_audits"]
 
     benchmark = {
+        "trace_schema_version": TRACE_SCHEMA_VERSION,
         "policy_level": level.value,
         "num_episodes": len(rows),
         "success_rate": success_count / max(1, len(rows)),

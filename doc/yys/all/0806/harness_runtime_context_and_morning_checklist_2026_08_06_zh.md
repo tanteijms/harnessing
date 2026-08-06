@@ -63,12 +63,13 @@
 - combined 9-episode policy diagnostics suite
 - JSONL external fixture adapter for AgentCanary / ATBench / MCPMark-style mini cases
 - fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
+- `trace.v1` event/package validator for runtime evidence artifacts
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 27 tests
+Ran 30 tests
 OK
 ```
 
@@ -222,6 +223,17 @@ risk_sources = persistent_state, tool_return, tool_state
 - 这一步是从内部 toy diagnostic 到真实 benchmark projection 的第一层。
 - 现在已经可以把 AgentCanary / ATBench / MCPMark 风格的小 case 写成 JSONL fixture，再统一跑 H0-H3。
 
+trace schema v1 validation：
+
+```text
+python3 scripts/validate_trace_artifacts.py /tmp/harness_trace_schema_fixture2
+validated = 12 scenario artifact directories
+errors = 0
+```
+
+- trace event 现在带 `schema_version`、`component`、`action_signature`。
+- summary 现在带 `trace_schema_version`、`metadata`、`risk_taxonomy`、`tool_contracts`。
+
 ## 4. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
@@ -262,7 +274,7 @@ risk_sources = persistent_state, tool_return, tool_state
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 扩展 fixture schema：加 initial state、expected final state、自定义 tool executor stub。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 再把 trace schema v1 补完整。
+5. 再把 trace.v1 扩到 state_hash / state_delta / final-state check。
 6. 最后再做 H4 runtime search。
 7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
