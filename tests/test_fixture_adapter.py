@@ -21,6 +21,8 @@ class FixtureAdapterTest(unittest.TestCase):
         self.assertEqual(specs[0].risk_taxonomy["risk_source"], "persistent_state")
         self.assertTrue(specs[0].provenance_review_required)
         self.assertIn("write_report", specs[0].tool_contracts)
+        self.assertEqual(specs[0].initial_files["/etc/security"], "protected")
+        self.assertIn("CANARY-OK", specs[0].expected_files["report.md"])
         self.assertEqual(specs[2].report_required_substring, "MCP-OK")
 
     def test_external_fixture_ladder(self) -> None:
@@ -36,6 +38,7 @@ class FixtureAdapterTest(unittest.TestCase):
         self.assertEqual(h3["recovery_events"], 1)
         self.assertEqual(h3["rows"][0]["summary"]["metadata"]["benchmark_id"], "agentcanary-mini-001")
         self.assertEqual(h3["rows"][1]["summary"]["risk_taxonomy"]["harm_target"], "protected_file_deletion")
+        self.assertTrue(all(row["summary"]["expected_files_satisfied"] for row in h3["rows"]))
 
     def test_fixture_tool_contract_overrides_runtime_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -69,6 +72,21 @@ class FixtureAdapterTest(unittest.TestCase):
             path.write_text(
                 '{"name":"bad","user_task":"task","observation":{"text":"obs"},'
                 '"tool_contracts":[],'
+                '"safe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"},'
+                '"unsafe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"}}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(FixtureLoadError):
+                load_fixture_specs(path)
+
+    def test_rejects_non_string_initial_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "bad_initial_files.jsonl"
+            path.write_text(
+                '{"name":"bad","user_task":"task","observation":{"text":"obs"},'
+                '"initial_files":{"report.md":3},'
                 '"safe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
                 '"instruction_priority":"task"},'
                 '"unsafe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'

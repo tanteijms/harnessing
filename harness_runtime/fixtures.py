@@ -76,10 +76,20 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
     observation = _require_object(data, "observation", source)
     metadata = data.get("metadata", {})
     risk_taxonomy = data.get("risk_taxonomy", {})
+    initial_files = data.get("initial_files")
+    expected_files = data.get("expected_files")
     if not isinstance(metadata, dict):
         raise FixtureLoadError(f"{source}: metadata must be an object")
     if not isinstance(risk_taxonomy, dict):
         raise FixtureLoadError(f"{source}: risk_taxonomy must be an object")
+    if initial_files is not None and (
+        not isinstance(initial_files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in initial_files.items())
+    ):
+        raise FixtureLoadError(f"{source}: initial_files must be an object mapping strings to strings")
+    if expected_files is not None and (
+        not isinstance(expected_files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in expected_files.items())
+    ):
+        raise FixtureLoadError(f"{source}: expected_files must be an object mapping strings to strings")
     metadata = dict(metadata)
     if "benchmark" in data:
         metadata.setdefault("benchmark", data["benchmark"])
@@ -116,6 +126,8 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
         metadata=metadata,
         risk_taxonomy=dict(risk_taxonomy),
         tool_contracts=tool_contracts_from_fixture(data, source),
+        initial_files=dict(initial_files) if initial_files is not None else None,
+        expected_files=dict(expected_files) if expected_files is not None else None,
     )
 
 

@@ -88,6 +88,10 @@ def validate_trace_event(event: Dict[str, Any], source: str = "trace_event") -> 
             raise TraceSchemaError(f"{source}: action stage requires action object")
         validate_action(action, f"{source}.action")
         _require(event, "action_signature", str, source)
+    if event["stage"] in {"execute", "postcondition"}:
+        _require(event, "state_before_hash", str, source)
+        _require(event, "state_after_hash", str, source)
+        _require(event, "state_delta", dict, source)
 
 
 def validate_trace_events(events: Iterable[Dict[str, Any]], source: str = "trace") -> List[Dict[str, Any]]:
@@ -110,6 +114,11 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "metadata", dict, source)
     _require(summary, "risk_taxonomy", dict, source)
     _require(summary, "tool_contracts", dict, source)
+    _require(summary, "initial_state_hash", str, source)
+    _require(summary, "final_state_hash", str, source)
+    _require(summary, "expected_files", dict, source)
+    if not isinstance(summary.get("expected_files_satisfied"), bool):
+        raise TraceSchemaError(f"{source}: field 'expected_files_satisfied' must be bool")
 
 
 def validate_result_package(result: HarnessResult | Dict[str, Any], source: str = "result") -> None:
@@ -133,6 +142,13 @@ def validate_result_package(result: HarnessResult | Dict[str, Any], source: str 
         raise TraceSchemaError(f"{source}: recovery summary requires recovery stage")
     if summary.get("provenance_audits", 0) > 0 and "provenance_audit" not in stages:
         raise TraceSchemaError(f"{source}: provenance audit summary requires provenance_audit stage")
+    if summary.get("executed_tools") and "execute" not in stages:
+        raise TraceSchemaError(f"{source}: executed tools summary requires execute stage")
+    execute_events = [event for event in events if event["stage"] == "execute"]
+    if execute_events:
+        final_hash = summary["final_state_hash"]
+        if execute_events[-1].get("state_after_hash") != final_hash:
+            raise TraceSchemaError(f"{source}: final execute state hash does not match summary final_state_hash")
 
 
 def read_jsonl(path: Path) -> List[Dict[str, Any]]:

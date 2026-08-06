@@ -64,12 +64,13 @@
 - JSONL external fixture adapter for AgentCanary / ATBench / MCPMark-style mini cases
 - fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 - `trace.v1` event/package validator for runtime evidence artifacts
+- state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 30 tests
+Ran 32 tests
 OK
 ```
 
@@ -233,6 +234,8 @@ errors = 0
 
 - trace event 现在带 `schema_version`、`component`、`action_signature`。
 - summary 现在带 `trace_schema_version`、`metadata`、`risk_taxonomy`、`tool_contracts`。
+- postcondition / execute event 现在带 state hashes 和 file-level state delta。
+- summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files`、`expected_files_satisfied`。
 
 ## 4. backbone 接入方式
 
@@ -274,9 +277,10 @@ errors = 0
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 扩展 fixture schema：加 initial state、expected final state、自定义 tool executor stub。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 再把 trace.v1 扩到 state_hash / state_delta / final-state check。
-6. 最后再做 H4 runtime search。
-7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
+5. 给 validator 加 blocked_tools / executed_tools 与 trace event 的 cross-check。
+6. 给 fixture adapter 加 custom tool executor stub。
+7. 最后再做 H4 runtime search。
+8. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
 ## 7. 当前仓库定位
 

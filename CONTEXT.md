@@ -120,6 +120,7 @@ What exists now:
 - JSONL external fixture adapter for AgentCanary / ATBench / MCPMark-style mini cases
 - fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 - `trace.v1` event/package validator for runtime evidence artifacts
+- state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
 - env-only secret loading
 
 Diagnostic episodes:
@@ -136,7 +137,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 30 tests
+Ran 32 tests
 OK
 ```
 
@@ -229,6 +230,10 @@ Backbone probe / benchmark:
 - latest trace schema v1 validation:
   - fixture artifact dirs validated = 12
   - errors = 0
+- latest state-evidence validation:
+  - fixture artifact dirs validated = 12
+  - final execute hash is checked against summary final state hash
+  - H3 fixture rows satisfy expected files
 
 Current read on that result:
 
@@ -244,6 +249,7 @@ Current read on that result:
 - the combined policy-diagnostics suite is now the preferred local smoke gate before connecting a real benchmark subset
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
+- postcondition / execute events now carry state hashes and file-level state deltas
 
 Remote verification:
 
@@ -268,6 +274,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v7_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v8_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v9_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v10_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -291,13 +298,14 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Extend fixture schema with initial state / expected final state / custom tool executors.
-5. Extend trace.v1 with state hash / state delta / final-state checks.
-6. Add H4 policy search over runtime knobs.
-7. Measure transfer and Pareto tradeoffs.
-8. Keep aligning with new harness / runtime papers.
-9. Keep backbone probes behind env vars only.
-10. Expand the provenance / memory slices to real benchmark subsets.
-11. Keep blind and backbone-assisted benchmark modes separate.
+5. Add validator cross-check for blocked_tools / executed_tools against trace events.
+6. Add custom tool executor stubs for fixture adapter.
+7. Add H4 policy search over runtime knobs.
+8. Measure transfer and Pareto tradeoffs.
+9. Keep aligning with new harness / runtime papers.
+10. Keep backbone probes behind env vars only.
+11. Expand the provenance / memory slices to real benchmark subsets.
+12. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
 

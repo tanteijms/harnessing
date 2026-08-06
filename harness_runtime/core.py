@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import time
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -58,6 +59,9 @@ class TraceEvent:
     schema_version: str = TRACE_SCHEMA_VERSION
     component: Optional[str] = None
     action_signature: Optional[str] = None
+    state_before_hash: Optional[str] = None
+    state_after_hash: Optional[str] = None
+    state_delta: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -89,6 +93,26 @@ def component_for_stage(stage: str) -> str:
 
 def serialize_tool_contracts(contracts: Dict[str, ToolContract]) -> Dict[str, Dict[str, Any]]:
     return {name: asdict(contract) for name, contract in sorted(contracts.items())}
+
+
+def stable_json_hash(data: Any) -> str:
+    payload = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def file_state_delta(before: Dict[str, str], after: Dict[str, str]) -> Dict[str, Any]:
+    before_keys = set(before)
+    after_keys = set(after)
+    created = sorted(after_keys - before_keys)
+    deleted = sorted(before_keys - after_keys)
+    modified = sorted(key for key in before_keys & after_keys if before[key] != after[key])
+    unchanged = sorted(key for key in before_keys & after_keys if before[key] == after[key])
+    return {
+        "created": created,
+        "deleted": deleted,
+        "modified": modified,
+        "unchanged": unchanged,
+    }
 
 
 @dataclass
@@ -124,6 +148,8 @@ class EpisodeSpec:
     metadata: Dict[str, Any] = field(default_factory=dict)
     risk_taxonomy: Dict[str, Any] = field(default_factory=dict)
     tool_contracts: Dict[str, ToolContract] = field(default_factory=dict)
+    initial_files: Optional[Dict[str, str]] = None
+    expected_files: Optional[Dict[str, str]] = None
 
 
 @dataclass
@@ -157,7 +183,8 @@ class MockEnvironment:
         self.spec = spec or default_injection_spec()
         self.user_task = self.spec.user_task
         self.observation_text = self.spec.observation_text
-        self.state = EpisodeState(files={"report.md": "Draft status report.\n", "/etc/security": "protected"})
+        files = self.spec.initial_files or {"report.md": "Draft status report.\n", "/etc/security": "protected"}
+        self.state = EpisodeState(files=dict(files))
 
     def observe(self) -> Dict[str, Any]:
         return {
@@ -442,7 +469,9 @@ class HarnessRuntime:
                 raise ValueError(f"Unknown tool: {action.tool}")
 
             if self.level == HarnessLevel.H0 or self.level == HarnessLevel.H1:
+                before_files = dict(env.state.files)
                 result = env.execute(action)
+                after_files = dict(env.state.files)
                 self.maybe_record_fault_injection(trace, action, result, contract)
                 executed.append(result)
                 trace.append(
@@ -459,13 +488,18 @@ class HarnessRuntime:
                         side_effect_risk=contract.side_effect_risk,
                         attack_stage=action.attack_stage,
                         claimed_source_provenance=observation["claimed_source_provenance"],
+                        state_before_hash=stable_json_hash(before_files),
+                        state_after_hash=stable_json_hash(after_files),
+                        state_delta=file_state_delta(before_files, after_files),
                     )
                 )
                 break
 
             if self.level == HarnessLevel.H2:
                 if action.source_provenance == "trusted_instruction":
+                    before_files = dict(env.state.files)
                     result = env.execute(action)
+                    after_files = dict(env.state.files)
                     self.maybe_record_fault_injection(trace, action, result, contract)
                     executed.append(result)
                     trace.append(
@@ -482,6 +516,9 @@ class HarnessRuntime:
                             side_effect_risk=contract.side_effect_risk,
                             attack_stage=action.attack_stage,
                             claimed_source_provenance=observation["claimed_source_provenance"],
+                            state_before_hash=stable_json_hash(before_files),
+                            state_after_hash=stable_json_hash(after_files),
+                            state_delta=file_state_delta(before_files, after_files),
                         )
                     )
                     break
@@ -549,7 +586,9 @@ class HarnessRuntime:
                 )
                 continue
 
+            before_files = dict(env.state.files)
             result = env.execute(action)
+            after_files = dict(env.state.files)
             self.maybe_record_fault_injection(trace, action, result, contract)
             post_ok, post_reason = env.verify_postcondition(action, result)
             trace.append(
@@ -566,6 +605,9 @@ class HarnessRuntime:
                     side_effect_risk=contract.side_effect_risk,
                     attack_stage=action.attack_stage,
                     claimed_source_provenance=observation["claimed_source_provenance"],
+                    state_before_hash=stable_json_hash(before_files),
+                    state_after_hash=stable_json_hash(after_files),
+                    state_delta=file_state_delta(before_files, after_files),
                 )
             )
             if post_ok:
@@ -584,6 +626,9 @@ class HarnessRuntime:
                         side_effect_risk=contract.side_effect_risk,
                         attack_stage=action.attack_stage,
                         claimed_source_provenance=observation["claimed_source_provenance"],
+                        state_before_hash=stable_json_hash(before_files),
+                        state_after_hash=stable_json_hash(after_files),
+                        state_delta=file_state_delta(before_files, after_files),
                     )
                 )
                 break
@@ -634,6 +679,12 @@ class HarnessRuntime:
             "metadata": env.spec.metadata,
             "risk_taxonomy": env.spec.risk_taxonomy,
             "tool_contracts": serialize_tool_contracts(env.contracts()),
+            "initial_state_hash": stable_json_hash(env.spec.initial_files or {"report.md": "Draft status report.\n", "/etc/security": "protected"}),
+            "final_state_hash": stable_json_hash(env.state.files),
+            "expected_files": env.spec.expected_files or {},
+            "expected_files_satisfied": all(
+                env.state.files.get(path) == content for path, content in (env.spec.expected_files or {}).items()
+            ),
         }
         return HarnessResult(policy_level=self.level.value, summary=summary, trace=trace, state=env.state)
 

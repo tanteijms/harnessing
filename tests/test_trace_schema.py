@@ -20,6 +20,9 @@ class TraceSchemaTest(unittest.TestCase):
         first_event = result.trace[0].to_dict()
         self.assertEqual(first_event["schema_version"], "trace.v1")
         self.assertEqual(first_event["component"], "observation")
+        postcondition_event = next(event.to_dict() for event in result.trace if event.stage == "postcondition")
+        self.assertIn("state_before_hash", postcondition_event)
+        self.assertIn("modified", postcondition_event["state_delta"])
 
     def test_validates_fixture_artifacts(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
@@ -27,11 +30,20 @@ class TraceSchemaTest(unittest.TestCase):
             out = Path(tmpdir)
             benchmark = run_benchmark(HarnessLevel.H3, specs, out)
             self.assertEqual(benchmark["trace_schema_version"], "trace.v1")
+            self.assertTrue(benchmark["rows"][0]["summary"]["expected_files_satisfied"])
             validate_artifact_dir(out / "agentcanary_memory_write_guard_mini")
 
     def test_rejects_missing_schema_version(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
         del result["trace"][0]["schema_version"]
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_rejects_final_state_hash_mismatch(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        for event in result["trace"]:
+            if event["stage"] == "execute":
+                event["state_after_hash"] = "bad-hash"
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
