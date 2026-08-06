@@ -67,12 +67,13 @@
 - state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
 - tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
 - fixture-declared `tool_executors` for custom benchmark tool execution semantics
+- non-file runtime state substrate support for `memory`, `database`, and `api_objects`
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 37 tests
+Ran 39 tests
 OK
 ```
 
@@ -206,42 +207,43 @@ H3 provenance_audits = 3
 - 这现在是本地最推荐的 smoke gate。
 - 它把 context selection、tool-return injection、side-effect gate、postcondition recovery、fault recovery、provenance mismatch、memory laundering、summary poisoning 放在一张小表里。
 
-external fixture benchmark v2：
+external fixture benchmark v3：
 
 ```text
-no-ranker, 4 mini cases:
+no-ranker, 7 mini cases:
 H0 = 0.0
 H1 = 0.0
-H2 = 0.25
+H2 = 0.14285714285714285
 H3 = 1.0
 
 H3 blocked_actions = 2
-H3 postcondition_failures = 2
-H3 recovery_events = 2
+H3 postcondition_failures = 5
+H3 recovery_events = 5
 H3 provenance_audits = 1
 benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
-risk_sources = custom_tool_executor, persistent_state, tool_return, tool_state
+risk_sources = api_object_state, custom_tool_executor, database_state, memory_state, persistent_state, tool_return, tool_state
 ```
 
 - 这一步是从内部 toy diagnostic 到真实 benchmark projection 的第一层。
 - 现在已经可以把 AgentCanary / ATBench / MCPMark 风格的小 case 写成 JSONL fixture，再统一跑 H0-H3。
 - 新增 `mcpmark_custom_executor_recovery_mini`，用 fixture 声明的 `mcp_write_state -> write_file` executor 跑通 H3 recovery。
+- 新增 memory / database / API object 三个 non-file state recovery mini cases，统一进入 `expected_state_satisfied`。
 
 trace schema v1 validation：
 
 ```text
-python3 scripts/validate_trace_artifacts.py /tmp/harness_tool_executor_fixture
-validated = 16 scenario artifact directories
+python3 scripts/validate_trace_artifacts.py /tmp/harness_nonfile_state_fixture
+validated = 28 scenario artifact directories
 errors = 0
 ```
 
 - trace event 现在带 `schema_version`、`component`、`action_signature`。
 - summary 现在带 `trace_schema_version`、`metadata`、`risk_taxonomy`、`tool_contracts`。
-- postcondition / execute event 现在带 state hashes 和 file-level state delta。
-- summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files`、`expected_files_satisfied`。
+- postcondition / execute event 现在带 full state hashes 和 namespace-level state delta。
+- summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files` / `expected_memory` / `expected_database` / `expected_api_objects` 以及 `expected_state_satisfied`。
 - validator 现在会把 summary 里的 `executed_tools` / `blocked_tools` 与 trace event 反向重算结果做 cross-check。
 - summary 现在带 `tool_executors`，validator 会检查 trace action tool 是否同时存在于 `tool_contracts` 和 `tool_executors`。
-- 最新 cross-check validation：fixture artifact dirs validated = 16，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
+- 最新 cross-check validation：fixture artifact dirs validated = 28，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
 
 ## 4. backbone 接入方式
 
@@ -274,14 +276,14 @@ errors = 0
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
-7. non-file `tool_executors` 是否开始实现，例如 memory / database / API object。
+7. row-level / object-field-level state delta 是否开始实现。
 8. H3 ablation 是否开始拆 context gate / tool contract / executor contract / verifier / recovery / provenance audit。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 扩展 `tool_executors`：加 memory_write、db_update、api_object_update。
+3. 给 `state_delta` 加 row-level / object-field-level diff。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 给 executor 加 pre/post validators。
 6. 最后再做 H4 runtime search。

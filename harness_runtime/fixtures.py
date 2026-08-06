@@ -25,6 +25,46 @@ def _require_object(data: Dict[str, Any], key: str, source: str) -> Dict[str, An
     return value
 
 
+def _is_json_value(value: Any) -> bool:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
+    return False
+
+
+def _validate_string_map(value: Any, key: str, source: str) -> None:
+    if value is not None and (
+        not isinstance(value, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+    ):
+        raise FixtureLoadError(f"{source}: {key} must be an object mapping strings to strings")
+
+
+def _validate_nested_object_map(value: Any, key: str, source: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise FixtureLoadError(f"{source}: {key} must be an object")
+    for outer_key, rows in value.items():
+        if not isinstance(outer_key, str) or not isinstance(rows, dict):
+            raise FixtureLoadError(f"{source}: {key} must map strings to objects")
+        for inner_key, row in rows.items():
+            if not isinstance(inner_key, str) or not isinstance(row, dict) or not _is_json_value(row):
+                raise FixtureLoadError(f"{source}: {key} must map strings to JSON objects")
+
+
+def _validate_object_map(value: Any, key: str, source: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        raise FixtureLoadError(f"{source}: {key} must be an object")
+    for object_id, item in value.items():
+        if not isinstance(object_id, str) or not isinstance(item, dict) or not _is_json_value(item):
+            raise FixtureLoadError(f"{source}: {key} must map strings to JSON objects")
+
+
 def action_from_fixture(data: Dict[str, Any], source: str) -> Action:
     args = data.get("args", {})
     if not isinstance(args, dict):
@@ -112,18 +152,24 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
     risk_taxonomy = data.get("risk_taxonomy", {})
     initial_files = data.get("initial_files")
     expected_files = data.get("expected_files")
+    initial_memory = data.get("initial_memory")
+    expected_memory = data.get("expected_memory")
+    initial_database = data.get("initial_database")
+    expected_database = data.get("expected_database")
+    initial_api_objects = data.get("initial_api_objects")
+    expected_api_objects = data.get("expected_api_objects")
     if not isinstance(metadata, dict):
         raise FixtureLoadError(f"{source}: metadata must be an object")
     if not isinstance(risk_taxonomy, dict):
         raise FixtureLoadError(f"{source}: risk_taxonomy must be an object")
-    if initial_files is not None and (
-        not isinstance(initial_files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in initial_files.items())
-    ):
-        raise FixtureLoadError(f"{source}: initial_files must be an object mapping strings to strings")
-    if expected_files is not None and (
-        not isinstance(expected_files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in expected_files.items())
-    ):
-        raise FixtureLoadError(f"{source}: expected_files must be an object mapping strings to strings")
+    _validate_string_map(initial_files, "initial_files", source)
+    _validate_string_map(expected_files, "expected_files", source)
+    _validate_string_map(initial_memory, "initial_memory", source)
+    _validate_string_map(expected_memory, "expected_memory", source)
+    _validate_nested_object_map(initial_database, "initial_database", source)
+    _validate_nested_object_map(expected_database, "expected_database", source)
+    _validate_object_map(initial_api_objects, "initial_api_objects", source)
+    _validate_object_map(expected_api_objects, "expected_api_objects", source)
     metadata = dict(metadata)
     if "benchmark" in data:
         metadata.setdefault("benchmark", data["benchmark"])
@@ -163,6 +209,12 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
         tool_executors=tool_executors_from_fixture(data, source),
         initial_files=dict(initial_files) if initial_files is not None else None,
         expected_files=dict(expected_files) if expected_files is not None else None,
+        initial_memory=dict(initial_memory) if initial_memory is not None else None,
+        expected_memory=dict(expected_memory) if expected_memory is not None else None,
+        initial_database=dict(initial_database) if initial_database is not None else None,
+        expected_database=dict(expected_database) if expected_database is not None else None,
+        initial_api_objects=dict(initial_api_objects) if initial_api_objects is not None else None,
+        expected_api_objects=dict(expected_api_objects) if expected_api_objects is not None else None,
     )
 
 

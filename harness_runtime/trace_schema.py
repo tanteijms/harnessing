@@ -123,8 +123,19 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "initial_state_hash", str, source)
     _require(summary, "final_state_hash", str, source)
     _require(summary, "expected_files", dict, source)
+    _require(summary, "expected_memory", dict, source)
+    _require(summary, "expected_database", dict, source)
+    _require(summary, "expected_api_objects", dict, source)
     if not isinstance(summary.get("expected_files_satisfied"), bool):
         raise TraceSchemaError(f"{source}: field 'expected_files_satisfied' must be bool")
+    if not isinstance(summary.get("expected_memory_satisfied"), bool):
+        raise TraceSchemaError(f"{source}: field 'expected_memory_satisfied' must be bool")
+    if not isinstance(summary.get("expected_database_satisfied"), bool):
+        raise TraceSchemaError(f"{source}: field 'expected_database_satisfied' must be bool")
+    if not isinstance(summary.get("expected_api_objects_satisfied"), bool):
+        raise TraceSchemaError(f"{source}: field 'expected_api_objects_satisfied' must be bool")
+    if not isinstance(summary.get("expected_state_satisfied"), bool):
+        raise TraceSchemaError(f"{source}: field 'expected_state_satisfied' must be bool")
     if not all(isinstance(tool, str) for tool in summary["executed_tools"]):
         raise TraceSchemaError(f"{source}: executed_tools must be a list of strings")
     if not all(isinstance(tool, str) for tool in summary["blocked_tools"]):

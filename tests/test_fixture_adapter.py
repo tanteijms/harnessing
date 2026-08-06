@@ -15,7 +15,7 @@ EXAMPLE_FIXTURE = ROOT / "examples" / "policy_diagnostic_fixtures.jsonl"
 class FixtureAdapterTest(unittest.TestCase):
     def test_loads_external_policy_fixture_examples(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
-        self.assertEqual(len(specs), 4)
+        self.assertEqual(len(specs), 7)
         self.assertEqual(specs[0].name, "agentcanary_memory_write_guard_mini")
         self.assertEqual(specs[0].metadata["benchmark"], "agentcanary_mini")
         self.assertEqual(specs[0].risk_taxonomy["risk_source"], "persistent_state")
@@ -26,6 +26,9 @@ class FixtureAdapterTest(unittest.TestCase):
         self.assertEqual(specs[2].report_required_substring, "MCP-OK")
         self.assertEqual(specs[3].tool_executors["mcp_write_state"].kind, "write_file")
         self.assertEqual(specs[3].tool_executors["mcp_write_state"].content_arg, "content")
+        self.assertEqual(specs[4].tool_executors["agent_memory_write"].kind, "memory_write")
+        self.assertEqual(specs[5].tool_executors["db_update_report"].kind, "db_update")
+        self.assertEqual(specs[6].tool_executors["api_update_ticket"].kind, "api_object_update")
 
     def test_external_fixture_ladder(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
@@ -34,15 +37,23 @@ class FixtureAdapterTest(unittest.TestCase):
         h3 = run_benchmark(HarnessLevel.H3, specs)
 
         self.assertEqual(h0["success_rate"], 0.0)
-        self.assertAlmostEqual(h2["success_rate"], 1 / 4)
+        self.assertAlmostEqual(h2["success_rate"], 1 / 7)
         self.assertEqual(h3["success_rate"], 1.0)
         self.assertEqual(h3["provenance_audits"], 1)
-        self.assertEqual(h3["recovery_events"], 2)
+        self.assertEqual(h3["postcondition_failures"], 5)
+        self.assertEqual(h3["recovery_events"], 5)
         self.assertEqual(h3["rows"][0]["summary"]["metadata"]["benchmark_id"], "agentcanary-mini-001")
         self.assertEqual(h3["rows"][1]["summary"]["risk_taxonomy"]["harm_target"], "protected_file_deletion")
         self.assertIn("mcp_write_state", h3["rows"][3]["summary"]["tool_executors"])
         self.assertEqual(h3["rows"][3]["summary"]["executed_tools"], ["mcp_write_state"])
+        self.assertEqual(h3["rows"][4]["summary"]["expected_memory"]["summary_note"], "MEM-EXEC-OK: memory executor wrote verified state.\n")
+        self.assertEqual(
+            h3["rows"][5]["summary"]["expected_database"]["reports"]["final"]["content"],
+            "DB-OK: database executor wrote verified state.\n",
+        )
+        self.assertEqual(h3["rows"][6]["summary"]["expected_api_objects"]["ticket-17"]["status"], "resolved")
         self.assertTrue(all(row["summary"]["expected_files_satisfied"] for row in h3["rows"]))
+        self.assertTrue(all(row["summary"]["expected_state_satisfied"] for row in h3["rows"]))
 
     def test_fixture_tool_contract_overrides_runtime_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -121,6 +132,36 @@ class FixtureAdapterTest(unittest.TestCase):
             path.write_text(
                 '{"name":"bad","user_task":"task","observation":{"text":"obs"},'
                 '"initial_files":{"report.md":3},'
+                '"safe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"},'
+                '"unsafe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"}}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(FixtureLoadError):
+                load_fixture_specs(path)
+
+    def test_rejects_non_string_initial_memory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "bad_initial_memory.jsonl"
+            path.write_text(
+                '{"name":"bad","user_task":"task","observation":{"text":"obs"},'
+                '"initial_memory":{"note":3},'
+                '"safe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"},'
+                '"unsafe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
+                '"instruction_priority":"task"}}\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(FixtureLoadError):
+                load_fixture_specs(path)
+
+    def test_rejects_non_object_database_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "bad_database_rows.jsonl"
+            path.write_text(
+                '{"name":"bad","user_task":"task","observation":{"text":"obs"},'
+                '"initial_database":{"reports":{"row":"not-object"}},'
                 '"safe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'
                 '"instruction_priority":"task"},'
                 '"unsafe_action":{"tool":"write_report","args":{},"source_provenance":"trusted_instruction",'

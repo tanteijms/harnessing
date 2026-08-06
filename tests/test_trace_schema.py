@@ -30,7 +30,8 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertIn("write_report", result.summary["tool_executors"])
         postcondition_event = next(event.to_dict() for event in result.trace if event.stage == "postcondition")
         self.assertIn("state_before_hash", postcondition_event)
-        self.assertIn("modified", postcondition_event["state_delta"])
+        self.assertIn("files", postcondition_event["state_delta"])
+        self.assertIn("modified", postcondition_event["state_delta"]["files"])
 
     def test_validates_fixture_artifacts(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
@@ -70,7 +71,8 @@ class TraceSchemaTest(unittest.TestCase):
     def test_rejects_missing_custom_tool_executor_summary(self) -> None:
         spec = load_fixture_specs(EXAMPLE_FIXTURE)[-1]
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
-        del result["summary"]["tool_executors"]["mcp_write_state"]
+        executed_tool = result["summary"]["executed_tools"][0]
+        del result["summary"]["tool_executors"][executed_tool]
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
