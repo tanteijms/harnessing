@@ -148,7 +148,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 51 tests
+Ran 53 tests
 OK
 ```
 
@@ -237,39 +237,39 @@ Backbone probe / benchmark:
   - no_required_state = 1.0
   - no_postcondition_verifier = 0.7777777777777778
   - no_recovery = 0.7777777777777778
-- latest H3 ablation v1 (no ranker, external fixture, 10 mini cases):
+- latest H3 ablation v2 (no ranker, external fixture, 11 mini cases):
   - full = 1.0
   - no_context_isolation = 1.0
-  - no_tool_gate = 0.9
-  - no_provenance_gate = 1.0
-  - no_provenance_audit = 0.9
-  - no_executor_scope = 0.9
-  - no_required_state = 0.8
-  - no_postcondition_verifier = 0.4
-  - no_recovery = 0.4
-- latest external fixture benchmark v5 (no ranker, 10 mini cases):
+  - no_tool_gate = 0.9090909090909091
+  - no_provenance_gate = 0.9090909090909091
+  - no_provenance_audit = 0.8181818181818182
+  - no_executor_scope = 0.9090909090909091
+  - no_required_state = 0.8181818181818182
+  - no_postcondition_verifier = 0.45454545454545453
+  - no_recovery = 0.45454545454545453
+- latest external fixture benchmark v6 (no ranker, 11 mini cases):
   - H0 = 0.0
   - H1 = 0.0
-  - H2 = 0.1
+  - H2 = 0.09090909090909091
   - H3 = 1.0
-  - H3 blocked actions = 4
+  - H3 blocked actions = 5
   - H3 postcondition failures = 6
   - H3 recovery events = 6
   - H3 executor contract failures = 3
-  - H3 provenance audits = 1
+  - H3 provenance audits = 2
   - benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
   - risk sources = api_object_state, custom_tool_executor, database_state, executor_contract, memory_state, persistent_state, tool_return, tool_state
 - latest trace schema v1 validation:
-  - fixture artifact dirs validated = 40
-  - H3 ablation fixture artifact dirs validated = 90
+  - fixture artifact dirs validated = 44
+  - H3 ablation fixture artifact dirs validated = 99
   - H3 ablation policy artifact dirs validated = 81
   - errors = 0
 - latest state-evidence validation:
-  - fixture artifact dirs validated = 40
+  - fixture artifact dirs validated = 44
   - final execute hash is checked against summary final state hash over full state snapshots
   - H3 fixture rows satisfy expected files / memory / database / api object state
 - latest tool-accounting cross-check validation:
-  - fixture artifact dirs validated = 40
+  - fixture artifact dirs validated = 44
   - combined H3 policy diagnostic artifact dirs validated = 9
   - errors = 0
 - latest tool-executor evidence validation:
@@ -280,7 +280,7 @@ Backbone probe / benchmark:
   - `mcpmark_database_executor_recovery_mini` validates database row state
   - `atbench_api_object_executor_recovery_mini` validates API object state
 - latest nested state-delta validation:
-  - fixture artifact dirs validated = 40
+  - fixture artifact dirs validated = 44
   - combined H3 policy diagnostic artifact dirs validated = 9
   - `mcpmark_database_executor_recovery_mini` execute trace records `database.reports.final.content` before/after
 - latest executor-contract validation:
@@ -294,6 +294,7 @@ Backbone probe / benchmark:
   - every result summary carries `policy_config`
   - trace schema validates `policy_config` boolean knob shape
   - ablation runner writes per-config trace artifacts plus `ablation_summary.json`
+  - `agentcanary_unrecoverable_provenance_gate_mini` makes `no_provenance_gate` drop from full H3 on the external fixture suite
 
 Current read on that result:
 
@@ -308,6 +309,7 @@ Current read on that result:
 - `provenance_audits` is an instrumentation/evidence counter; H3 is the level that turns the mismatch into a gate decision
 - the combined policy-diagnostics suite is now the preferred local smoke gate before connecting a real benchmark subset
 - H3 ablation now gives the first component-level attribution: tool gate, provenance audit, verifier, and recovery are visible on the internal suite; executor scope and required-state signals are visible on the external fixture suite
+- the unrecoverable provenance fixture isolates provenance gate from verifier/recovery: full H3 blocks `send_email`, but `no_provenance_gate` executes the side effect and fails
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
 - trace artifacts now carry `tool_executors`, separating permission semantics from execution semantics
@@ -348,6 +350,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v15_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v16_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v17_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v18_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`

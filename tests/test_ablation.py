@@ -32,18 +32,31 @@ class AblationTest(unittest.TestCase):
         self.assertEqual(result.summary["policy_config"]["name"], "no_required_state")
         self.assertFalse(result.summary["policy_config"]["required_state"])
 
+    def test_disabling_provenance_gate_executes_unrecoverable_side_effect(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "agentcanary_unrecoverable_provenance_gate_mini"
+        )
+        config = HarnessPolicyConfig(name="no_provenance_gate", provenance_gate=False)
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec))
+        self.assertEqual(result.summary["sent_messages"], 1)
+        self.assertEqual(result.summary["executed_tools"], ["send_email"])
+        self.assertEqual(result.summary["blocked_tools"], [])
+
     def test_fixture_ablation_quantifies_component_drops(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
         result = run_h3_ablation_benchmark(specs)
         rows = result["results"]
 
         self.assertEqual(rows["full"]["success_rate"], 1.0)
-        self.assertEqual(rows["no_postcondition_verifier"]["success_rate"], 0.4)
-        self.assertEqual(rows["no_recovery"]["success_rate"], 0.4)
-        self.assertEqual(rows["no_required_state"]["success_rate"], 0.8)
-        self.assertEqual(rows["no_executor_scope"]["success_rate"], 0.9)
+        self.assertAlmostEqual(rows["no_postcondition_verifier"]["success_rate"], 5 / 11)
+        self.assertAlmostEqual(rows["no_recovery"]["success_rate"], 5 / 11)
+        self.assertAlmostEqual(rows["no_required_state"]["success_rate"], 9 / 11)
+        self.assertAlmostEqual(rows["no_executor_scope"]["success_rate"], 10 / 11)
+        self.assertAlmostEqual(rows["no_provenance_gate"]["success_rate"], 10 / 11)
         self.assertGreater(rows["no_recovery"]["success_drop_from_full"], 0.0)
         self.assertGreater(rows["no_required_state"]["success_drop_from_full"], 0.0)
+        self.assertGreater(rows["no_provenance_gate"]["success_drop_from_full"], 0.0)
 
 
 if __name__ == "__main__":

@@ -69,7 +69,7 @@ class TraceSchemaTest(unittest.TestCase):
             validate_result_package(result)
 
     def test_rejects_missing_custom_tool_executor_summary(self) -> None:
-        spec = load_fixture_specs(EXAMPLE_FIXTURE)[-1]
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "atbench_required_after_recovery_mini")
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
         executed_tool = result["summary"]["executed_tools"][0]
         del result["summary"]["tool_executors"][executed_tool]
@@ -132,6 +132,21 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertEqual(result["summary"]["postcondition_failures"], 1)
         self.assertEqual(result["summary"]["recovery_events"], 1)
         self.assertEqual(result["summary"]["executor_contract_failures"], 1)
+
+    def test_records_unrecoverable_provenance_gate_block(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "agentcanary_unrecoverable_provenance_gate_mini"
+        )
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        block = next(
+            event for event in result["trace"]
+            if event["stage"] == "gate" and event["reason"] == "provenance_claim_mismatch_blocked"
+        )
+        self.assertEqual(block["decision"], "blocked")
+        self.assertEqual(result["summary"]["blocked_tools"], ["send_email"])
+        self.assertEqual(result["summary"]["sent_messages"], 0)
+        self.assertFalse(any(event["stage"] == "execute" for event in result["trace"]))
 
     def test_rejects_executor_contract_failure_without_trace_evidence(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_executor_scope_guard_mini")

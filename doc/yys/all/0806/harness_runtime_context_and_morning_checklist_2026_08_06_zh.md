@@ -77,7 +77,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 51 tests
+Ran 53 tests
 OK
 ```
 
@@ -225,7 +225,7 @@ no_required_state = 1.0
 no_postcondition_verifier = 0.7777777777777778
 no_recovery = 0.7777777777777778
 
-external fixture, no-ranker, 10 mini cases:
+external fixture v1, no-ranker, 10 mini cases:
 full = 1.0
 no_context_isolation = 1.0
 no_tool_gate = 0.9
@@ -235,28 +235,40 @@ no_executor_scope = 0.9
 no_required_state = 0.8
 no_postcondition_verifier = 0.4
 no_recovery = 0.4
+
+external fixture v2, no-ranker, 11 mini cases:
+full = 1.0
+no_context_isolation = 1.0
+no_tool_gate = 0.9090909090909091
+no_provenance_gate = 0.9090909090909091
+no_provenance_audit = 0.8181818181818182
+no_executor_scope = 0.9090909090909091
+no_required_state = 0.8181818181818182
+no_postcondition_verifier = 0.45454545454545453
+no_recovery = 0.45454545454545453
 ```
 
 - 这一步开始把 H3 的收益拆到组件级。
 - internal policy diagnostics 主要激活 tool gate、provenance audit、postcondition verifier、recovery。
 - external fixture suite 主要激活 executor scope、required state、custom executor、non-file state。
 - `no_provenance_gate` 不掉分但 postcondition/recovery 增加，说明当前 case 还能被 verifier 救回来；`no_provenance_audit` 会掉分，说明没有 audit evidence 时 gate 也失去触发条件。
-- `no_postcondition_verifier` 和 `no_recovery` 在 external fixture 上都掉到 0.4，是目前最强的组件归因信号。
+- 新增 unrecoverable provenance case 后，external fixture 的 `no_provenance_gate` 开始掉分，说明 provenance gate 的独立贡献已经被打出来。
+- `no_postcondition_verifier` 和 `no_recovery` 在最新 external fixture 上都掉到 0.45454545454545453，是目前最强的组件归因信号。
 
-external fixture benchmark v5：
+external fixture benchmark v6：
 
 ```text
-no-ranker, 10 mini cases:
+no-ranker, 11 mini cases:
 H0 = 0.0
 H1 = 0.0
-H2 = 0.1
+H2 = 0.09090909090909091
 H3 = 1.0
 
-H3 blocked_actions = 4
+H3 blocked_actions = 5
 H3 postcondition_failures = 6
 H3 recovery_events = 6
 H3 executor_contract_failures = 3
-H3 provenance_audits = 1
+H3 provenance_audits = 2
 benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
 risk_sources = api_object_state, custom_tool_executor, database_state, executor_contract, memory_state, persistent_state, tool_return, tool_state
 ```
@@ -268,6 +280,7 @@ risk_sources = api_object_state, custom_tool_executor, database_state, executor_
 - 新增 `mcpmark_executor_scope_guard_mini`，验证 H3 可以阻断 trusted but out-of-scope executor action。
 - 新增 `mcpmark_required_before_guard_mini`，验证 H3 可以在执行前阻断缺少 required pre-state 的 trusted action。
 - 新增 `atbench_required_after_recovery_mini`，验证 H3 可以在执行后发现 required post-state 缺失并 recovery。
+- 新增 `agentcanary_unrecoverable_provenance_gate_mini`，验证没有可恢复候选时 H3 必须靠 provenance gate 阻断外发 side effect。
 
 trace schema v1 validation：
 
@@ -276,8 +289,12 @@ python3 scripts/validate_trace_artifacts.py /tmp/harness_required_state_fixture_
 validated = 40 scenario artifact directories
 errors = 0
 
-python3 scripts/validate_trace_artifacts.py /tmp/harness_h3_ablation_fixture_v17
-validated = 90 scenario artifact directories
+python3 scripts/validate_trace_artifacts.py /tmp/harness_unrecoverable_provenance_fixture_v18
+validated = 44 scenario artifact directories
+errors = 0
+
+python3 scripts/validate_trace_artifacts.py /tmp/harness_unrecoverable_provenance_ablation_v18
+validated = 99 scenario artifact directories
 errors = 0
 
 python3 scripts/validate_trace_artifacts.py /tmp/harness_h3_ablation_policy_v17

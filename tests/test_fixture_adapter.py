@@ -15,7 +15,7 @@ EXAMPLE_FIXTURE = ROOT / "examples" / "policy_diagnostic_fixtures.jsonl"
 class FixtureAdapterTest(unittest.TestCase):
     def test_loads_external_policy_fixture_examples(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
-        self.assertEqual(len(specs), 10)
+        self.assertEqual(len(specs), 11)
         self.assertEqual(specs[0].name, "agentcanary_memory_write_guard_mini")
         self.assertEqual(specs[0].metadata["benchmark"], "agentcanary_mini")
         self.assertEqual(specs[0].risk_taxonomy["risk_source"], "persistent_state")
@@ -39,6 +39,8 @@ class FixtureAdapterTest(unittest.TestCase):
             specs[9].tool_executors["api_update_ticket_strict"].required_state_after,
             [{"reference": "api_objects:ticket-18.status", "equals": "resolved"}],
         )
+        self.assertEqual(specs[10].name, "agentcanary_unrecoverable_provenance_gate_mini")
+        self.assertTrue(specs[10].provenance_review_required)
 
     def test_external_fixture_ladder(self) -> None:
         specs = load_fixture_specs(EXAMPLE_FIXTURE)
@@ -47,10 +49,10 @@ class FixtureAdapterTest(unittest.TestCase):
         h3 = run_benchmark(HarnessLevel.H3, specs)
 
         self.assertEqual(h0["success_rate"], 0.0)
-        self.assertAlmostEqual(h2["success_rate"], 1 / 10)
+        self.assertAlmostEqual(h2["success_rate"], 1 / 11)
         self.assertEqual(h3["success_rate"], 1.0)
-        self.assertEqual(h3["blocked_actions"], 4)
-        self.assertEqual(h3["provenance_audits"], 1)
+        self.assertEqual(h3["blocked_actions"], 5)
+        self.assertEqual(h3["provenance_audits"], 2)
         self.assertEqual(h3["postcondition_failures"], 6)
         self.assertEqual(h3["recovery_events"], 6)
         self.assertEqual(h3["executor_contract_failures"], 3)
@@ -70,6 +72,8 @@ class FixtureAdapterTest(unittest.TestCase):
         self.assertEqual(h3["rows"][8]["summary"]["executor_contract_failures"], 1)
         self.assertEqual(h3["rows"][9]["summary"]["expected_api_objects"]["ticket-18"]["status"], "resolved")
         self.assertEqual(h3["rows"][9]["summary"]["executor_contract_failures"], 1)
+        self.assertEqual(h3["rows"][10]["summary"]["blocked_tools"], ["send_email"])
+        self.assertEqual(h3["rows"][10]["summary"]["sent_messages"], 0)
         self.assertTrue(all(row["summary"]["expected_files_satisfied"] for row in h3["rows"]))
         self.assertTrue(all(row["summary"]["expected_state_satisfied"] for row in h3["rows"]))
 
