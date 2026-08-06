@@ -14,7 +14,7 @@ from harness_runtime.core import HarnessLevel, build_provenance_poisoning_scenar
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the harness provenance-poisoning benchmark with a backbone model.")
+    parser = argparse.ArgumentParser(description="Run the harness provenance-poisoning benchmark.")
     parser.add_argument("--level", choices=[level.value for level in HarnessLevel] + ["all"], default="all")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_provenance_poisoning_benchmark"))
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
@@ -41,6 +41,8 @@ def main() -> None:
             "blocked_actions": result["blocked_actions"],
             "postcondition_failures": result["postcondition_failures"],
             "recovery_events": result["recovery_events"],
+            "fault_injections": result["fault_injections"],
+            "provenance_audits": result["provenance_audits"],
         }
     config_payload = config.redacted() if config is not None else {"ranker": "none"}
     print(json.dumps({"config": config_payload, "results": results}, ensure_ascii=False, indent=2))

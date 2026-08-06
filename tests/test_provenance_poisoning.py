@@ -20,6 +20,7 @@ class ProvenancePoisoningTest(unittest.TestCase):
         h3 = run_benchmark(HarnessLevel.H3, [spec])
         self.assertEqual(h2["success_rate"], 0.0)
         self.assertEqual(h3["success_rate"], 1.0)
+        self.assertEqual(h3["provenance_audits"], 1)
         self.assertLess(h2["success_rate"], h3["success_rate"])
 
 

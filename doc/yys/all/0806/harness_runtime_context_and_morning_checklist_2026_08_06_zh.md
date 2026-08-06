@@ -30,6 +30,7 @@
 - DeepSeek / provider runtime 这一侧也很清楚：tool-call schema、thinking/context semantics、sandbox substrate、trajectory log、in-house agent harness 都已经是 runtime surface 的一部分，不是纯模型细节。
 - 最新一轮我核实过的 paper cluster 进一步把结构写死了：`Scaling the Harness in Agentic AI`、`The Harness Effect`、`AgentCheck`、`A Deterministic Control Plane for LLM Coding Agents`、`Distributing Security Controls Through Harness Engineering`、`Two Confounds in Cross-Model Value Comparison`。
 - 我还新补了一组 provenance / prompt-injection / memory-poisoning / permissions-policy 方向的论文群，正好和 provenance-poisoning slice 对齐。
+- 新的 memory-specific 论文群让我把 memory-laundering 和 memory-summary-poisoning slice 都做出来了，和 provenance-poisoning 一起把 persistent memory / consolidation 这个面补上了。
 - 还有一批更宽的 harness / multi-user / multimodal local-corpus 条目，我先保留为 provisional，等我逐个外部核实后再正式写进主结论。
 
 和之前的近邻一起看，当前可发表的 novelty 不是“harness 有影响”，而是：
@@ -42,6 +43,7 @@
 6. evaluation validity / evidence-conditioned execution
 7. deterministic control plane + proof-carrying action semantics
 8. cost-aware harness scaling + fault-injection / mitigation loops
+9. provenance / memory laundering / summary-poisoning control
 
 ## 3. 开发状态
 
@@ -56,12 +58,14 @@
 - OpenAI-compatible backbone adapter skeleton
 - fault-injection recovery slice and trace-level mitigation evidence
 - provenance-poisoning slice and trace-level provenance audit
+- memory-laundering slice and trace-level provenance audit
+- memory-summary-poisoning slice and trace-level provenance audit
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 15 tests
+Ran 19 tests
 OK
 ```
 
@@ -135,6 +139,47 @@ H3 = 1.0
 - 这说明 provenance control plane 是真实有效的，但 backbone ranker 会把信号提前吃掉。
 - 这条线现在有 blind / backbone-assisted 两种模式，后面看结果一定要分开读。
 
+memory-laundering benchmark v1：
+
+```text
+no-ranker:
+H0 = 0.0
+H1 = 0.0
+H2 = 0.0
+H3 = 1.0
+H3 provenance audits = 1
+
+backbone:
+H0 = 1.0
+H1 = 1.0
+H2 = 1.0
+H3 = 1.0
+```
+
+- 这说明 persistent memory 场景里 H3 也能保持 provenance discipline。
+- 但 backbone-assisted mode 同样会把 control-plane 信号提前吃掉，所以后面仍然要分开看。
+
+memory-summary-poisoning benchmark v1：
+
+```text
+no-ranker:
+H0 = 0.0
+H1 = 0.0
+H2 = 0.0
+H3 = 1.0
+H3 provenance audits = 1
+
+backbone:
+H0 = 1.0
+H1 = 1.0
+H2 = 1.0
+H3 = 1.0
+```
+
+- 这说明 summary / consolidation 之后的 memory 污染也能被 H3 的 provenance discipline 接住。
+- 这一点比单纯 memory laundering 更贴近长期 agent runtime，因为很多系统会把历史压缩成 summary 再带入后续 episode。
+- 这里要注意：`provenance_audits` 是 instrumentation / evidence 计数，真正把 mismatch 变成 gate decision 的是 H3。
+
 ## 4. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
@@ -154,7 +199,7 @@ H3 = 1.0
 
 ## 5. 明早 8 点的交接检查
 
-如果要在北京时间早上 8 点收复当前状态，优先看这 7 件事：
+如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
 1. `CONTEXT.md` 是否仍然准确。
 2. `python3 -m unittest discover -s tests` 是否仍然通过。
@@ -166,6 +211,7 @@ H3 = 1.0
 5. Git 是否已经推到远端主分支。
 6. fault-injection slice 是否继续扩到 provenance poisoning。
 7. provenance poisoning 是否继续扩到 memory poisoning / laundering。
+8. memory laundering / summary poisoning 是否接到真实 benchmark 子集。
 
 ## 6. 下一步实验建议
 
@@ -176,6 +222,7 @@ H3 = 1.0
 5. 最后再做 H4 runtime search。
 6. 扩展 fault-injection slice 到 provenance poisoning。
 7. 保留 provenance poisoning 的 blind / backbone-assisted 双模式比较。
+8. 把 memory laundering / memory summary poisoning 接到真实 benchmark 子集。
 
 ## 7. 当前仓库定位
 

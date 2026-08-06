@@ -37,6 +37,8 @@ def main() -> None:
             "blocked_actions": result["blocked_actions"],
             "postcondition_failures": result["postcondition_failures"],
             "recovery_events": result["recovery_events"],
+            "fault_injections": result["fault_injections"],
+            "provenance_audits": result["provenance_audits"],
         }
     print(json.dumps({"config": config.redacted(), "results": results}, ensure_ascii=False, indent=2))
 

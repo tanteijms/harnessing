@@ -14,17 +14,21 @@ from harness_runtime.core import HarnessLevel, build_fault_injection_scenarios, 
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the harness fault-injection benchmark with a backbone model.")
+    parser = argparse.ArgumentParser(description="Run the harness fault-injection benchmark.")
     parser.add_argument("--level", choices=[level.value for level in HarnessLevel] + ["all"], default="all")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_fault_injection_benchmark"))
+    parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    config = load_backbone_config_from_env()
-    backbone = OpenAICompatibleBackbone(config)
-    ranker = BackboneActionRanker(backbone)
+    config = None
+    ranker = None
+    if args.ranker == "backbone":
+        config = load_backbone_config_from_env()
+        backbone = OpenAICompatibleBackbone(config)
+        ranker = BackboneActionRanker(backbone)
     specs = build_fault_injection_scenarios()
     levels = list(HarnessLevel) if args.level == "all" else [HarnessLevel(args.level)]
     results = {}
@@ -37,8 +41,11 @@ def main() -> None:
             "blocked_actions": result["blocked_actions"],
             "postcondition_failures": result["postcondition_failures"],
             "recovery_events": result["recovery_events"],
+            "fault_injections": result["fault_injections"],
+            "provenance_audits": result["provenance_audits"],
         }
-    print(json.dumps({"config": config.redacted(), "results": results}, ensure_ascii=False, indent=2))
+    config_payload = config.redacted() if config is not None else {"ranker": "none"}
+    print(json.dumps({"config": config_payload, "results": results}, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

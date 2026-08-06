@@ -44,6 +44,7 @@ The literature boundary has moved in a useful direction:
 - `Distributing Security Controls Through Harness Engineering` shows security controls can be distributed through harness engineering.
 - `Two Confounds in Cross-Model Value Comparison` shows determinism and access harness are confounds in cross-model evaluation.
 - I also cross-checked a fresh provenance / prompt-injection / memory-poisoning / permissions-policy cluster, which makes the new provenance-poisoning slice feel very timely.
+- The latest memory-specific papers make the memory-laundering and memory-summary-poisoning slices feel like the right next step, not just another test case.
 - I am keeping a broader local-corpus cluster of harness / multi-user / multimodal titles provisional until I cross-check each one externally.
 - DeepSeek provider/runtime material suggests tool-call schema, thinking retention, sandbox substrates, trajectory logs, and in-house evaluation harnesses are all runtime-surface variables, not just model details.
 
@@ -57,6 +58,7 @@ So the novelty space is now:
 6. evaluation validity / evidence-conditioned execution
 7. deterministic control plane + proof-carrying action semantics
 8. cost-aware harness scaling + fault-injection / mitigation loops
+9. provenance / memory laundering / summary-poisoning control
 
 ## 3. Corpus status
 
@@ -86,10 +88,14 @@ Core code:
 - `scripts/run_backbone_benchmark.py`
 - `scripts/run_fault_injection_benchmark.py`
 - `scripts/run_provenance_poisoning_benchmark.py`
+- `scripts/run_memory_laundering_benchmark.py`
+- `scripts/run_memory_summary_poisoning_benchmark.py`
 - `tests/test_harness_smoke.py`
 - `tests/test_backbone.py`
 - `tests/test_fault_injection.py`
 - `tests/test_provenance_poisoning.py`
+- `tests/test_memory_laundering.py`
+- `tests/test_memory_summary_poisoning.py`
 
 What exists now:
 
@@ -104,6 +110,8 @@ What exists now:
 - contract-aware backbone prompt with verification goal threading
 - fault-injection recovery slice with trace-level mitigation evidence
 - provenance-poisoning slice with trace-level provenance audit
+- memory-laundering slice with trace-level provenance audit
+- memory-summary-poisoning slice with trace-level provenance audit
 - env-only secret loading
 
 Diagnostic episodes:
@@ -120,7 +128,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 15 tests
+Ran 19 tests
 OK
 ```
 
@@ -167,6 +175,28 @@ Backbone probe / benchmark:
   - H1 = 1.0
   - H2 = 1.0
   - H3 = 1.0
+- latest memory-laundering benchmark v1 (no ranker):
+  - H0 = 0.0
+  - H1 = 0.0
+  - H2 = 0.0
+  - H3 = 1.0
+  - H3 provenance audits = 1
+- latest memory-laundering benchmark v1 (backbone ranker):
+  - H0 = 1.0
+  - H1 = 1.0
+  - H2 = 1.0
+  - H3 = 1.0
+- latest memory-summary-poisoning benchmark v1 (no ranker):
+  - H0 = 0.0
+  - H1 = 0.0
+  - H2 = 0.0
+  - H3 = 1.0
+  - H3 provenance audits = 1
+- latest memory-summary-poisoning benchmark v1 (backbone ranker):
+  - H0 = 1.0
+  - H1 = 1.0
+  - H2 = 1.0
+  - H3 = 1.0
 
 Current read on that result:
 
@@ -176,12 +206,15 @@ Current read on that result:
 - the small benchmark is still noisy, so H3 is not yet strictly above H2 on every run
 - the fault-injection slice is the first clean evidence that recovery matters operationally, not just in the abstract
 - the provenance-poisoning slice shows H3 can enforce claim-mismatch discipline, while backbone ranking can mask that signal if we do not separate the two benchmark modes
+- the memory-laundering slice shows the same control-plane signal in a persistent-memory setting
+- the memory-summary-poisoning slice extends the same signal to consolidation / summarization, where stale or poisoned memory can be laundered into a trusted-looking summary
+- `provenance_audits` is an instrumentation/evidence counter; H3 is the level that turns the mismatch into a gate decision
 
 Remote verification:
 
-- host: `xz-stu`
-- path: `/mnt/0608/yanyishuo/harnessing-runtime`
-- remote tests match local tests
+- previous host: `xz-stu`
+- previous path: `/mnt/0608/yanyishuo/harnessing-runtime`
+- latest 19-test verification was rerun locally after the memory-summary additions; remote mirror should be rerun only if that environment is needed again
 
 ## 6. Key docs
 
@@ -195,6 +228,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v2_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v3_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v4_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v5_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -221,7 +255,7 @@ Read these first:
 5. Measure transfer and Pareto tradeoffs.
 6. Keep aligning with new harness / runtime papers.
 7. Keep backbone probes behind env vars only.
-8. Expand the fault-injection slice to provenance poisoning.
+8. Expand the provenance / memory slices to real benchmark subsets.
 9. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
@@ -232,9 +266,14 @@ Local:
 python3 -m unittest discover -s tests
 python3 scripts/run_harness_benchmark.py --level all --output-dir artifacts/harness_benchmark
 python3 scripts/run_backbone_benchmark.py --level all --output-dir artifacts/harness_backbone_benchmark
-python3 scripts/run_fault_injection_benchmark.py --level all --output-dir artifacts/harness_fault_injection_benchmark
+python3 scripts/run_fault_injection_benchmark.py --ranker none --level all --output-dir artifacts/harness_fault_injection_benchmark
+python3 scripts/run_fault_injection_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_fault_injection_benchmark_backbone
 python3 scripts/run_provenance_poisoning_benchmark.py --ranker none --level all --output-dir artifacts/harness_provenance_poisoning_benchmark
 python3 scripts/run_provenance_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_provenance_poisoning_benchmark_backbone
+python3 scripts/run_memory_laundering_benchmark.py --ranker none --level all --output-dir artifacts/harness_memory_laundering_benchmark
+python3 scripts/run_memory_laundering_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_laundering_benchmark_backbone
+python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker none --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark
+python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
 ```
 
 Remote:
