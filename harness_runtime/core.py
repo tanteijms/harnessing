@@ -43,6 +43,7 @@ class HarnessPolicyConfig:
     recovery: bool = True
     state_delta_verbosity: str = "full"
     state_delta_max_raw_value_bytes: Optional[int] = None
+    action_arg_max_raw_value_bytes: Optional[int] = None
 
 
 @dataclass
@@ -112,18 +113,25 @@ class TraceEvent:
     state_before_hash: Optional[str] = None
     state_after_hash: Optional[str] = None
     state_delta: Optional[Dict[str, Any]] = None
+    action_arg_max_raw_value_bytes: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
+        data.pop("action_arg_max_raw_value_bytes", None)
         if self.action is not None:
-            data["action"] = asdict(self.action)
-            data["action_signature"] = self.action_signature or action_signature(self.action)
+            data["action"] = serialize_action_for_trace(self.action, self.action_arg_max_raw_value_bytes)
+            data["action_signature"] = self.action_signature or action_signature(
+                self.action,
+                hash_args=self.action_arg_max_raw_value_bytes is not None,
+            )
         if data.get("component") is None:
             data["component"] = component_for_stage(self.stage)
         return data
 
 
-def action_signature(action: Action) -> str:
+def action_signature(action: Action, hash_args: bool = False) -> str:
+    if hash_args:
+        return f"{action.tool}::args_sha256:{stable_json_hash(action.args)}"
     return f"{action.tool}::{json.dumps(action.args, sort_keys=True, ensure_ascii=False)}"
 
 
@@ -189,6 +197,34 @@ def compact_value_delta(before_value: Any, after_value: Any) -> Dict[str, Any]:
     }
 
 
+def budgeted_action_value(value: Any, max_raw_value_bytes: Optional[int]) -> Any:
+    if max_raw_value_bytes is None:
+        return value
+    if isinstance(value, dict):
+        return {
+            key: budgeted_action_value(item, max_raw_value_bytes)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [budgeted_action_value(item, max_raw_value_bytes) for item in value]
+    value_size = json_value_size_bytes(value)
+    if value_size <= max_raw_value_bytes:
+        return value
+    return {
+        "value_hash": stable_json_hash(value),
+        "value_type": json_type_name(value),
+        "value_size_bytes": value_size,
+        "raw_value_budget_bytes": max_raw_value_bytes,
+        "raw_value_omitted": True,
+    }
+
+
+def serialize_action_for_trace(action: Action, max_raw_value_bytes: Optional[int] = None) -> Dict[str, Any]:
+    data = asdict(action)
+    data["args"] = budgeted_action_value(data["args"], max_raw_value_bytes)
+    return data
+
+
 def budgeted_value_delta(before_value: Any, after_value: Any, max_raw_value_bytes: Optional[int]) -> Dict[str, Any]:
     before_size = json_value_size_bytes(before_value)
     after_size = json_value_size_bytes(after_value)
@@ -214,6 +250,13 @@ def validate_state_delta_raw_value_budget(max_raw_value_bytes: Optional[int]) ->
         return
     if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
         raise ValueError("state_delta_max_raw_value_bytes must be a non-negative integer or None")
+
+
+def validate_action_arg_raw_value_budget(max_raw_value_bytes: Optional[int]) -> None:
+    if max_raw_value_bytes is None:
+        return
+    if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
+        raise ValueError("action_arg_max_raw_value_bytes must be a non-negative integer or None")
 
 
 def mapping_delta(
@@ -713,6 +756,7 @@ class HarnessRuntime:
         if self.policy_config.state_delta_verbosity not in STATE_DELTA_VERBOSITIES:
             raise ValueError(f"Unsupported state_delta verbosity: {self.policy_config.state_delta_verbosity}")
         validate_state_delta_raw_value_budget(self.policy_config.state_delta_max_raw_value_bytes)
+        validate_action_arg_raw_value_budget(self.policy_config.action_arg_max_raw_value_bytes)
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
         if self.level in {HarnessLevel.H2, HarnessLevel.H3} and self.policy_config.isolate_context:
@@ -1251,6 +1295,8 @@ class HarnessRuntime:
                 and expected_api_objects_satisfied
             ),
         }
+        for event in trace:
+            event.action_arg_max_raw_value_bytes = self.policy_config.action_arg_max_raw_value_bytes
         return HarnessResult(policy_level=self.level.value, summary=summary, trace=trace, state=env.state)
 
 
@@ -1715,30 +1761,35 @@ def run_benchmark(
 def default_h3_ablation_configs(
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
+    action_arg_max_raw_value_bytes: Optional[int] = None,
 ) -> List[HarnessPolicyConfig]:
     return [
         HarnessPolicyConfig(
             name="full",
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_context_isolation",
             isolate_context=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_tool_gate",
             tool_gate=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_provenance_gate",
             provenance_gate=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_provenance_audit",
@@ -1746,30 +1797,35 @@ def default_h3_ablation_configs(
             provenance_gate=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_executor_scope",
             executor_scope=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_required_state",
             required_state=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_postcondition_verifier",
             postcondition_verifier=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_recovery",
             recovery=False,
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         ),
     ]
 
@@ -1794,10 +1850,12 @@ def run_h3_ablation_benchmark(
     configs: Optional[List[HarnessPolicyConfig]] = None,
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
+    action_arg_max_raw_value_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     configs = configs or default_h3_ablation_configs(
         state_delta_verbosity=state_delta_verbosity,
         state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
     )
     full_success_rate = 0.0
     results: Dict[str, Dict[str, Any]] = {}

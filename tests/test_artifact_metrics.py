@@ -69,6 +69,29 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(full_metrics["raw_values_omitted_nodes"], 0)
             self.assertGreater(full_metrics["omitted_raw_value_bytes"], 0)
 
+    def test_measures_budgeted_action_arg_omission(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_benchmark(
+                HarnessLevel.H3,
+                [spec],
+                root / "budgeted-action",
+                policy_config=HarnessPolicyConfig(action_arg_max_raw_value_bytes=8),
+            )
+
+            metrics = summarize_artifact_paths([root])
+            evidence_metrics = metrics["by_evidence_policy"]["state_delta=full;action_args:max_raw=8"]
+
+            self.assertEqual(metrics["scenario_count"], 1)
+            self.assertGreater(evidence_metrics["action_arg_hash_nodes"], 0)
+            self.assertGreater(evidence_metrics["action_arg_values_omitted_nodes"], 0)
+            self.assertGreater(evidence_metrics["omitted_action_arg_value_bytes"], 0)
+            self.assertGreater(evidence_metrics["raw_action_arg_value_nodes"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

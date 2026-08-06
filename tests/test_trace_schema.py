@@ -114,6 +114,17 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             HarnessRuntime(HarnessLevel.H3, policy_config=config)
 
+    def test_rejects_malformed_summary_action_arg_raw_value_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["action_arg_max_raw_value_bytes"] = -1
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_action_arg_raw_value_budget(self) -> None:
+        config = HarnessPolicyConfig(action_arg_max_raw_value_bytes=-1)
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
     def test_records_nested_database_state_delta_details(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
@@ -137,6 +148,20 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertIn("after_hash", content_delta)
         self.assertNotIn("before", content_delta)
         self.assertNotIn("after", content_delta)
+
+    def test_action_arg_budget_records_hash_without_large_values(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
+        config = HarnessPolicyConfig(action_arg_max_raw_value_bytes=8)
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec)).to_dict()
+        validate_result_package(result)
+        execute_event = next(event for event in result["trace"] if event["stage"] == "execute")
+        content_arg = execute_event["action"]["args"]["row"]["content"]
+        self.assertTrue(content_arg["raw_value_omitted"])
+        self.assertEqual(content_arg["raw_value_budget_bytes"], 8)
+        self.assertGreater(content_arg["value_size_bytes"], 8)
+        self.assertIn("value_hash", content_arg)
+        self.assertNotIn("DB-OK", execute_event["action_signature"])
+        self.assertIn("args_sha256", execute_event["action_signature"])
 
     def test_compact_state_delta_records_hashes_without_values(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")

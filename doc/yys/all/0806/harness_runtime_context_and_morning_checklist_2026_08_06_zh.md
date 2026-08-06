@@ -71,6 +71,7 @@
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - configurable `state_delta` verbosity: `full` / `compact` / `hash_only`
 - path-level raw-value byte budget for `state_delta`
+- action-argument raw-value byte budget / hashing
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -80,7 +81,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 62 tests
+Ran 66 tests
 OK
 ```
 
@@ -523,7 +524,107 @@ policy_config records the budget
 validator rejects malformed budgets
 ```
 
-## 7. backbone 接入方式
+## 7. v22: action-argument budget
+
+v22 把 v21 留下的边界补上：`state_delta` 已经预算化，但 `event.action.args` 里仍可能包含大工具参数。
+
+新增：
+
+```text
+action_arg_max_raw_value_bytes = null | non-negative int
+```
+
+默认 `null`，保持旧行为。设置预算后，action args 中超过预算的 leaf 会被替换成：
+
+```text
+value_hash
+value_type
+value_size_bytes
+raw_value_budget_bytes
+raw_value_omitted = true
+```
+
+同时，启用 action-arg budget 时：
+
+```text
+action_signature = tool::args_sha256:<hash>
+```
+
+这样 signature 也不会旁路泄漏原始大参数。
+
+CLI：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --state-delta-max-raw-value-bytes 128 \
+  --action-arg-max-raw-value-bytes 128 \
+  ...
+
+python3 scripts/run_policy_diagnostic_benchmark.py \
+  --action-arg-max-raw-value-bytes 128 \
+  ...
+
+python3 scripts/run_h3_ablation_benchmark.py \
+  --action-arg-max-raw-value-bytes 128 \
+  ...
+```
+
+大对象 stress 结果：
+
+```text
+scenario = mcpmark_large_database_state_delta_budget_stress
+
+policy                                      trace_bytes  action_arg_bytes  state_delta_bytes
+state_delta=full;action_args=full           706333       200260            301768
+state_delta=full:max_raw=128;action_args=full
+                                            407144       200260            2544
+state_delta=full:max_raw=128;action_args:max_raw=128
+                                            7801         920               2544
+```
+
+行为不变：
+
+```text
+success_rate = 1.0
+postcondition_failures = 1
+recovery_events = 1
+```
+
+常规验证：
+
+```text
+11-case external fixture H3 under state+action budget = 1.0
+9-case policy diagnostics H3 under state+action budget = 1.0
+H3 fixture ablation under state+action budget matches previous drops
+artifact validation = 122 scenario dirs
+errors = []
+```
+
+metric 新增：
+
+```text
+action_arg_bytes
+raw_action_arg_value_nodes
+raw_action_arg_value_bytes
+action_arg_hash_nodes
+action_arg_values_omitted_nodes
+omitted_action_arg_value_bytes
+by_evidence_policy
+```
+
+关键结论：
+
+- v21 只能把大对象 trace 从 706KB 降到 407KB，因为 action args 还在。
+- v22 同时预算 `state_delta` 和 `action.args`，大对象 trace 降到 7.8KB。
+- 这说明 evidence policy 必须同时覆盖 state evidence 和 action evidence。
+
+当前边界：
+
+- `state.json` final snapshot 仍是完整状态，暂未预算化。
+- summary 里的高层字段仍按原样保存。
+- 下一轮可以做 state snapshot redaction / budgeted state artifact。
+
+## 8. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -540,7 +641,7 @@ validator rejects malformed budgets
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 8. 明早 8 点的交接检查
+## 9. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -555,21 +656,21 @@ validator rejects malformed budgets
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. action args 是否需要加入 redaction / hashing，否则大工具参数仍会撑大 trace。
+8. `state.json` final snapshot 是否需要加入 redaction / hashing，否则大状态仍会留在状态 artifact。
 
-## 9. 下一步实验建议
+## 10. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 做 action-argument redaction / hashing，避免大工具参数撑大 trace。
+6. 做 `state.json` snapshot redaction / hashing，避免大最终状态撑大 artifact。
 7. 给大对象 state delta 加 per-namespace / top-k changed paths。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 10. 当前仓库定位
+## 11. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

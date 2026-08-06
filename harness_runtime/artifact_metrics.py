@@ -7,6 +7,10 @@ from typing import Any, Dict, Iterable, List
 
 
 NUMERIC_METRIC_FIELDS = {
+    "action_arg_bytes",
+    "action_arg_events",
+    "action_arg_hash_nodes",
+    "action_arg_values_omitted_nodes",
     "changed_namespace_nodes",
     "created_path_edges",
     "deleted_path_edges",
@@ -14,6 +18,9 @@ NUMERIC_METRIC_FIELDS = {
     "hash_evidence_nodes",
     "modified_path_edges",
     "omitted_raw_value_bytes",
+    "omitted_action_arg_value_bytes",
+    "raw_action_arg_value_bytes",
+    "raw_action_arg_value_nodes",
     "raw_state_value_bytes",
     "raw_state_value_nodes",
     "raw_values_omitted_nodes",
@@ -87,6 +94,25 @@ def _update_state_delta_metrics(delta: Any, metrics: Counter) -> None:
             _update_state_delta_metrics(value, metrics)
 
 
+def _update_action_arg_metrics(value: Any, metrics: Counter) -> None:
+    if isinstance(value, dict):
+        if value.get("raw_value_omitted") is True:
+            metrics["action_arg_values_omitted_nodes"] += 1
+            metrics["action_arg_hash_nodes"] += 1
+            value_size = value.get("value_size_bytes", 0)
+            if isinstance(value_size, int):
+                metrics["omitted_action_arg_value_bytes"] += value_size
+            return
+        for item in value.values():
+            _update_action_arg_metrics(item, metrics)
+    elif isinstance(value, list):
+        for item in value:
+            _update_action_arg_metrics(item, metrics)
+    else:
+        metrics["raw_action_arg_value_nodes"] += 1
+        metrics["raw_action_arg_value_bytes"] += json_size_bytes(value)
+
+
 def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     summary_path = path / "summary.json"
     trace_path = path / "trace.jsonl"
@@ -95,6 +121,7 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     events = _load_trace_jsonl(trace_path)
     metrics: Counter = Counter()
     state_delta_bytes = 0
+    action_arg_bytes = 0
     stages = Counter()
     for event in events:
         stage = event.get("stage")
@@ -105,6 +132,11 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
             metrics["state_delta_events"] += 1
             state_delta_bytes += json_size_bytes(state_delta)
             _update_state_delta_metrics(state_delta, metrics)
+        action = event.get("action")
+        if isinstance(action, dict) and isinstance(action.get("args"), dict):
+            metrics["action_arg_events"] += 1
+            action_arg_bytes += json_size_bytes(action["args"])
+            _update_action_arg_metrics(action["args"], metrics)
 
     policy_config = summary.get("policy_config", {})
     verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
@@ -118,6 +150,17 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         if max_raw_value_bytes is not None
         else str(verbosity)
     )
+    action_arg_max_raw_value_bytes = (
+        policy_config.get("action_arg_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    action_arg_policy = (
+        f"action_args:max_raw={action_arg_max_raw_value_bytes}"
+        if action_arg_max_raw_value_bytes is not None
+        else "action_args:full"
+    )
+    evidence_policy = f"state_delta={state_delta_policy};{action_arg_policy}"
     payload = {
         "path": str(path),
         "scenario": summary.get("scenario", path.name),
@@ -125,11 +168,21 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "state_delta_verbosity": verbosity,
         "state_delta_max_raw_value_bytes": max_raw_value_bytes,
         "state_delta_policy": state_delta_policy,
+        "action_arg_max_raw_value_bytes": action_arg_max_raw_value_bytes,
+        "action_arg_policy": action_arg_policy,
+        "evidence_policy": evidence_policy,
         "trace_bytes": trace_path.stat().st_size,
         "summary_bytes": summary_path.stat().st_size,
         "state_bytes": state_path.stat().st_size if state_path.exists() else 0,
         "event_count": len(events),
         "stage_counts": dict(sorted(stages.items())),
+        "action_arg_events": metrics["action_arg_events"],
+        "action_arg_bytes": action_arg_bytes,
+        "raw_action_arg_value_nodes": metrics["raw_action_arg_value_nodes"],
+        "raw_action_arg_value_bytes": metrics["raw_action_arg_value_bytes"],
+        "action_arg_hash_nodes": metrics["action_arg_hash_nodes"],
+        "action_arg_values_omitted_nodes": metrics["action_arg_values_omitted_nodes"],
+        "omitted_action_arg_value_bytes": metrics["omitted_action_arg_value_bytes"],
         "state_delta_events": metrics["state_delta_events"],
         "state_delta_bytes": state_delta_bytes,
         "raw_state_value_nodes": metrics["raw_state_value_nodes"],
@@ -153,20 +206,25 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
     totals = Counter()
     by_verbosity: Dict[str, Counter] = {}
     by_policy: Dict[str, Counter] = {}
+    by_evidence_policy: Dict[str, Counter] = {}
     for row in scenario_rows:
         verbosity = str(row["state_delta_verbosity"])
         policy = str(row["state_delta_policy"])
+        evidence_policy = str(row["evidence_policy"])
         bucket = by_verbosity.setdefault(verbosity, Counter())
         policy_bucket = by_policy.setdefault(policy, Counter())
+        evidence_bucket = by_evidence_policy.setdefault(evidence_policy, Counter())
         for key in NUMERIC_METRIC_FIELDS:
             value = row.get(key)
             if isinstance(value, int):
                 totals[key] += value
                 bucket[key] += value
                 policy_bucket[key] += value
+                evidence_bucket[key] += value
         totals["scenario_count"] += 1
         bucket["scenario_count"] += 1
         policy_bucket["scenario_count"] += 1
+        evidence_bucket["scenario_count"] += 1
 
     return {
         "scenario_count": len(scenario_rows),
@@ -178,6 +236,10 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
         "by_state_delta_policy": {
             key: dict(sorted(value.items()))
             for key, value in sorted(by_policy.items())
+        },
+        "by_evidence_policy": {
+            key: dict(sorted(value.items()))
+            for key, value in sorted(by_evidence_policy.items())
         },
         "scenarios": scenario_rows,
     }

@@ -138,6 +138,16 @@ def validate_policy_config(config: Any, source: str) -> None:
         )
     ):
         raise TraceSchemaError(f"{source}: policy_config.state_delta_max_raw_value_bytes must be a non-negative integer or null")
+    action_arg_max_raw_value_bytes = config.get("action_arg_max_raw_value_bytes")
+    if (
+        action_arg_max_raw_value_bytes is not None
+        and (
+            isinstance(action_arg_max_raw_value_bytes, bool)
+            or not isinstance(action_arg_max_raw_value_bytes, int)
+            or action_arg_max_raw_value_bytes < 0
+        )
+    ):
+        raise TraceSchemaError(f"{source}: policy_config.action_arg_max_raw_value_bytes must be a non-negative integer or null")
 
 
 def validate_action(action: Dict[str, Any], source: str) -> None:
