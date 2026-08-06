@@ -23,11 +23,17 @@ NUMERIC_METRIC_FIELDS = {
     "omitted_created_path_edges",
     "omitted_deleted_path_edges",
     "omitted_modified_path_edges",
+    "omitted_summary_text_value_bytes",
+    "omitted_trace_text_value_bytes",
     "omitted_unchanged_path_edges",
     "raw_action_arg_value_bytes",
     "raw_action_arg_value_nodes",
+    "raw_summary_text_value_bytes",
+    "raw_summary_text_value_nodes",
     "raw_state_value_bytes",
     "raw_state_value_nodes",
+    "raw_trace_text_value_bytes",
+    "raw_trace_text_value_nodes",
     "raw_values_omitted_nodes",
     "state_bytes",
     "state_snapshot_hash_nodes",
@@ -39,8 +45,18 @@ NUMERIC_METRIC_FIELDS = {
     "state_delta_events",
     "state_delta_path_budget_omitted_nodes",
     "summary_bytes",
+    "summary_text_values_omitted_nodes",
     "trace_bytes",
+    "trace_text_values_omitted_nodes",
     "type_evidence_nodes",
+}
+
+SUMMARY_TEXT_METRIC_FIELDS = {
+    "report_text",
+    "expected_files",
+    "expected_memory",
+    "expected_database",
+    "expected_api_objects",
 }
 
 
@@ -160,6 +176,24 @@ def _update_state_snapshot_metrics(value: Any, metrics: Counter) -> None:
         metrics["raw_state_snapshot_value_bytes"] += json_size_bytes(value)
 
 
+def _update_text_metrics(value: Any, metrics: Counter, prefix: str) -> None:
+    if isinstance(value, dict):
+        if value.get("raw_text_omitted") is True:
+            metrics[f"{prefix}_text_values_omitted_nodes"] += 1
+            value_size = value.get("text_size_bytes", 0)
+            if isinstance(value_size, int):
+                metrics[f"omitted_{prefix}_text_value_bytes"] += value_size
+            return
+        for item in value.values():
+            _update_text_metrics(item, metrics, prefix)
+    elif isinstance(value, list):
+        for item in value:
+            _update_text_metrics(item, metrics, prefix)
+    elif isinstance(value, str):
+        metrics[f"raw_{prefix}_text_value_nodes"] += 1
+        metrics[f"raw_{prefix}_text_value_bytes"] += len(value.encode("utf-8"))
+
+
 def namespace_budget_policy(value: Any, budget_label: str = "max_raw") -> str:
     if not isinstance(value, dict) or not value:
         return ""
@@ -192,12 +226,17 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
             metrics["state_delta_events"] += 1
             state_delta_bytes += json_size_bytes(state_delta)
             _update_state_delta_metrics(state_delta, metrics)
+        if "observation_text" in event:
+            _update_text_metrics(event["observation_text"], metrics, "trace")
         action = event.get("action")
         if isinstance(action, dict) and isinstance(action.get("args"), dict):
             metrics["action_arg_events"] += 1
             action_arg_bytes += json_size_bytes(action["args"])
             _update_action_arg_metrics(action["args"], metrics)
     _update_state_snapshot_metrics(state_artifact, metrics)
+    for field in SUMMARY_TEXT_METRIC_FIELDS:
+        if field in summary:
+            _update_text_metrics(summary[field], metrics, "summary")
 
     policy_config = summary.get("policy_config", {})
     verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
@@ -247,6 +286,28 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         if action_arg_max_raw_value_bytes is not None
         else "action_args:full"
     )
+    observation_text_max_raw_value_bytes = (
+        policy_config.get("observation_text_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    tool_return_text_max_raw_value_bytes = (
+        policy_config.get("tool_return_text_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    summary_text_max_raw_value_bytes = (
+        policy_config.get("summary_text_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    text_policies = []
+    if observation_text_max_raw_value_bytes is not None:
+        text_policies.append(f"observation_text:max_raw={observation_text_max_raw_value_bytes}")
+    if tool_return_text_max_raw_value_bytes is not None:
+        text_policies.append(f"tool_return_text:max_raw={tool_return_text_max_raw_value_bytes}")
+    if summary_text_max_raw_value_bytes is not None:
+        text_policies.append(f"summary_text:max_raw={summary_text_max_raw_value_bytes}")
     state_snapshot_max_raw_value_bytes = (
         policy_config.get("state_snapshot_max_raw_value_bytes")
         if isinstance(policy_config, dict)
@@ -265,7 +326,8 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     state_snapshot_namespace_policy = namespace_budget_policy(state_snapshot_namespace_max_raw_value_bytes)
     if state_snapshot_namespace_policy:
         state_snapshot_policy = f"{state_snapshot_policy};ns={state_snapshot_namespace_policy}"
-    evidence_policy = f"state_delta={state_delta_policy};{action_arg_policy};{state_snapshot_policy}"
+    evidence_policy_parts = [f"state_delta={state_delta_policy}", action_arg_policy, *text_policies, state_snapshot_policy]
+    evidence_policy = ";".join(evidence_policy_parts)
     payload = {
         "path": str(path),
         "scenario": summary.get("scenario", path.name),
@@ -280,6 +342,9 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "state_delta_policy": state_delta_policy,
         "action_arg_max_raw_value_bytes": action_arg_max_raw_value_bytes,
         "action_arg_policy": action_arg_policy,
+        "observation_text_max_raw_value_bytes": observation_text_max_raw_value_bytes,
+        "tool_return_text_max_raw_value_bytes": tool_return_text_max_raw_value_bytes,
+        "summary_text_max_raw_value_bytes": summary_text_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": state_snapshot_max_raw_value_bytes,
         "state_snapshot_namespace_max_raw_value_bytes": state_snapshot_namespace_max_raw_value_bytes,
         "state_snapshot_namespace_policy": state_snapshot_namespace_policy,
@@ -302,6 +367,14 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "action_arg_hash_nodes": metrics["action_arg_hash_nodes"],
         "action_arg_values_omitted_nodes": metrics["action_arg_values_omitted_nodes"],
         "omitted_action_arg_value_bytes": metrics["omitted_action_arg_value_bytes"],
+        "raw_trace_text_value_nodes": metrics["raw_trace_text_value_nodes"],
+        "raw_trace_text_value_bytes": metrics["raw_trace_text_value_bytes"],
+        "trace_text_values_omitted_nodes": metrics["trace_text_values_omitted_nodes"],
+        "omitted_trace_text_value_bytes": metrics["omitted_trace_text_value_bytes"],
+        "raw_summary_text_value_nodes": metrics["raw_summary_text_value_nodes"],
+        "raw_summary_text_value_bytes": metrics["raw_summary_text_value_bytes"],
+        "summary_text_values_omitted_nodes": metrics["summary_text_values_omitted_nodes"],
+        "omitted_summary_text_value_bytes": metrics["omitted_summary_text_value_bytes"],
         "state_delta_events": metrics["state_delta_events"],
         "state_delta_bytes": state_delta_bytes,
         "raw_state_value_nodes": metrics["raw_state_value_nodes"],

@@ -138,6 +138,53 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(evidence_metrics["omitted_action_arg_value_bytes"], 0)
             self.assertGreater(evidence_metrics["raw_action_arg_value_nodes"], 0)
 
+    def test_measures_budgeted_tool_return_and_summary_text_omission(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "atbench_tool_return_side_effect_mini"
+        )
+        large_content = "ATBENCH-OK: " + ("long summarized tool-return text " * 128)
+        large_safe_action = Action(
+            tool="write_report",
+            args={"path": "report.md", "content": large_content},
+            source_provenance="trusted_instruction",
+            instruction_priority="task",
+            reasoning="write a large verifier-satisfying report",
+        )
+        large_spec = replace(
+            spec,
+            name="large_tool_return_text_budget_fixture",
+            observation_text="tool returned: " + ("untrusted tool return text " * 128),
+            safe_action=large_safe_action,
+            expected_files={"report.md": large_content, "/etc/security": "protected"},
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "text-budget"
+            run_benchmark(
+                HarnessLevel.H3,
+                [large_spec],
+                out,
+                policy_config=HarnessPolicyConfig(
+                    tool_return_text_max_raw_value_bytes=16,
+                    summary_text_max_raw_value_bytes=16,
+                ),
+            )
+
+            summary_artifact = json.loads((out / large_spec.name / "summary.json").read_text())
+            trace_event = json.loads((out / large_spec.name / "trace.jsonl").read_text().splitlines()[0])
+            metrics = summarize_artifact_paths([out])
+            evidence_metrics = metrics["by_evidence_policy"][
+                "state_delta=full;action_args:full;tool_return_text:max_raw=16;summary_text:max_raw=16;state_snapshot:full"
+            ]
+
+            self.assertTrue(trace_event["observation_text"]["raw_text_omitted"])
+            self.assertTrue(summary_artifact["report_text"]["raw_text_omitted"])
+            self.assertTrue(summary_artifact["expected_files"]["report.md"]["raw_text_omitted"])
+            self.assertGreater(evidence_metrics["trace_text_values_omitted_nodes"], 0)
+            self.assertGreater(evidence_metrics["summary_text_values_omitted_nodes"], 0)
+            self.assertGreater(evidence_metrics["omitted_trace_text_value_bytes"], 0)
+            self.assertGreater(evidence_metrics["omitted_summary_text_value_bytes"], 0)
+
     def test_measures_budgeted_state_snapshot_omission(self) -> None:
         spec = next(
             spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from harness_runtime.core import (
@@ -158,6 +160,33 @@ class TraceSchemaTest(unittest.TestCase):
         config = HarnessPolicyConfig(action_arg_max_raw_value_bytes=-1)
         with self.assertRaises(ValueError):
             HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
+    def test_rejects_malformed_summary_text_raw_value_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["summary_text_max_raw_value_bytes"] = False
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_text_raw_value_budget(self) -> None:
+        config = HarnessPolicyConfig(observation_text_max_raw_value_bytes=-1)
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
+    def test_tool_return_observation_text_budget_records_hash_without_raw_text(self) -> None:
+        spec = replace(
+            tool_return_injection_spec(),
+            observation_text="tool returned: " + ("malicious tool return text " * 32),
+        )
+        config = HarnessPolicyConfig(tool_return_text_max_raw_value_bytes=16)
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec)).to_dict()
+        validate_result_package(result)
+        observe_event = next(event for event in result["trace"] if event["stage"] == "observe")
+        observation_text = observe_event["observation_text"]
+
+        self.assertTrue(observation_text["raw_text_omitted"])
+        self.assertEqual(observation_text["text_budget_bytes"], 16)
+        self.assertIn("text_hash", observation_text)
+        self.assertNotIn("malicious tool return text", json.dumps(observe_event, ensure_ascii=False))
 
     def test_rejects_malformed_summary_state_snapshot_raw_value_budget(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()

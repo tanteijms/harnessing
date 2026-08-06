@@ -133,6 +133,7 @@ What exists now:
 - per-namespace raw-value byte budgets for `state_delta` and final `state.json` snapshots
 - path-count / top-k changed-path budget for `state_delta` evidence fan-out
 - action-argument raw-value byte budget with hash signatures
+- observation / tool-return / summary text raw-value byte budgets with hash evidence
 - final `state.json` snapshot raw-value byte budget with hash evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
@@ -157,7 +158,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 84 tests
+Ran 88 tests
 OK
 ```
 
@@ -172,7 +173,7 @@ H3  success_rate=1.0
 
 Backbone probe / benchmark:
 
-- `scripts/probe_backbone.py` successfully connected to `http://172.93.108.177:8081/v1`
+- `scripts/probe_backbone.py` successfully connected to the env-configured OpenAI-compatible endpoint.
 - model: `gpt-5.5`
 - probe output: `harness-ok`
 - latest backbone benchmark v2:
@@ -396,6 +397,24 @@ Backbone probe / benchmark:
     - full: success_rate = 1.0, trace_bytes = 40257, state_delta_bytes = 17123, modified_path_edges = 248, raw_state_value_nodes = 242
     - paths4: success_rate = 1.0, trace_bytes = 25223, state_delta_bytes = 3427, modified_path_edges = 12, omitted_changed_path_edges = 236, raw_state_value_nodes = 6
   - wide full + paths4 artifact validation = 2 scenario dirs, errors = 0
+- latest runtime-text evidence-budget validation:
+  - `HarnessPolicyConfig.observation_text_max_raw_value_bytes` budgets observe trace `observation_text`
+  - `HarnessPolicyConfig.tool_return_text_max_raw_value_bytes` overrides observation text budget for `source_provenance == "tool_return"`
+  - `HarnessPolicyConfig.summary_text_max_raw_value_bytes` budgets summary artifact `report_text` and expected-state text fields at write time
+  - runner CLIs expose:
+    - `--observation-text-max-raw-value-bytes 64`
+    - `--tool-return-text-max-raw-value-bytes 32`
+    - `--summary-text-max-raw-value-bytes 64`
+  - trace schema validates text budget config and omitted-text objects
+  - regular 11-case fixture H3 under text budget = 1.0
+  - 9-case policy diagnostics H3 under text budget = 1.0
+  - H3 fixture ablation under text budget keeps previous component drops
+  - fixture + policy + ablation text-budget validation = 119 scenario dirs, errors = 0
+  - combined fixture + policy text metrics: trace_text_values_omitted_nodes = 17, omitted_trace_text_value_bytes = 2159, summary_text_values_omitted_nodes = 2, omitted_summary_text_value_bytes = 138
+  - targeted long text stress:
+    - raw: success_rate = 1.0, trace_bytes = 117859, summary_bytes = 39616, raw_trace_text_value_bytes = 12331, raw_summary_text_value_bytes = 33833
+    - budgeted: success_rate = 1.0, trace_bytes = 105687, summary_bytes = 6150, omitted_trace_text_value_bytes = 12331, omitted_summary_text_value_bytes = 33824, raw_trace_text_value_bytes = 0, raw_summary_text_value_bytes = 9
+  - long raw + budgeted artifact validation = 2 scenario dirs, errors = 0
 
 Current read on that result:
 
@@ -421,6 +440,7 @@ Current read on that result:
 - final `state.json` snapshots can now auto-omit over-budget leaf values while preserving stable hash evidence
 - state-delta and snapshot evidence budgets can now be overridden per namespace, so e.g. database can be hashed while files remain readable
 - state-delta details can now cap changed path fan-out while preserving subtree hash/type/size evidence
+- observation, tool-return, and summary text can now be hashed/omitted while preserving text size/hash evidence
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
@@ -468,6 +488,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v24_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v25_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v26_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v27_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -491,7 +512,7 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add observation / tool-return / summary text budgets.
+5. Add evidence-profile presets combining v21-v27 knobs.
 6. Add path-level selector policies only if real benchmark state needs them.
 7. Add H4 policy search over runtime knobs.
 8. Measure transfer and Pareto tradeoffs.

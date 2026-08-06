@@ -33,6 +33,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-delta-max-changed-paths", type=int)
     parser.add_argument("--state-delta-namespace-max-changed-paths")
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
+    parser.add_argument("--observation-text-max-raw-value-bytes", type=int)
+    parser.add_argument("--tool-return-text-max-raw-value-bytes", type=int)
+    parser.add_argument("--summary-text-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-namespace-max-raw-value-bytes")
     return parser.parse_args()
@@ -60,6 +63,9 @@ def main() -> None:
             args.state_delta_namespace_max_changed_paths
         ),
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
+        observation_text_max_raw_value_bytes=args.observation_text_max_raw_value_bytes,
+        tool_return_text_max_raw_value_bytes=args.tool_return_text_max_raw_value_bytes,
+        summary_text_max_raw_value_bytes=args.summary_text_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
         state_snapshot_namespace_max_raw_value_bytes=parse_namespace_raw_value_budget_json(
             args.state_snapshot_namespace_max_raw_value_bytes
@@ -89,6 +95,9 @@ def main() -> None:
         "state_delta_max_changed_paths": args.state_delta_max_changed_paths,
         "state_delta_namespace_max_changed_paths": policy_config.state_delta_namespace_max_changed_paths,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
+        "observation_text_max_raw_value_bytes": args.observation_text_max_raw_value_bytes,
+        "tool_return_text_max_raw_value_bytes": args.tool_return_text_max_raw_value_bytes,
+        "summary_text_max_raw_value_bytes": args.summary_text_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
         "state_snapshot_namespace_max_raw_value_bytes": policy_config.state_snapshot_namespace_max_raw_value_bytes,
         "num_episodes": len(specs),

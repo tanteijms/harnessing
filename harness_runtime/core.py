@@ -59,6 +59,9 @@ class HarnessPolicyConfig:
     state_delta_max_changed_paths: Optional[int] = None
     state_delta_namespace_max_changed_paths: Dict[str, Optional[int]] = field(default_factory=dict)
     action_arg_max_raw_value_bytes: Optional[int] = None
+    observation_text_max_raw_value_bytes: Optional[int] = None
+    tool_return_text_max_raw_value_bytes: Optional[int] = None
+    summary_text_max_raw_value_bytes: Optional[int] = None
     state_snapshot_max_raw_value_bytes: Optional[int] = None
     state_snapshot_namespace_max_raw_value_bytes: Dict[str, Optional[int]] = field(default_factory=dict)
 
@@ -130,16 +133,24 @@ class TraceEvent:
     state_before_hash: Optional[str] = None
     state_after_hash: Optional[str] = None
     state_delta: Optional[Dict[str, Any]] = None
+    observation_text: Optional[str] = None
     action_arg_max_raw_value_bytes: Optional[int] = None
+    trace_text_max_raw_value_bytes: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         data.pop("action_arg_max_raw_value_bytes", None)
+        data.pop("trace_text_max_raw_value_bytes", None)
         if self.action is not None:
             data["action"] = serialize_action_for_trace(self.action, self.action_arg_max_raw_value_bytes)
             data["action_signature"] = self.action_signature or action_signature(
                 self.action,
                 hash_args=self.action_arg_max_raw_value_bytes is not None,
+            )
+        if self.observation_text is not None:
+            data["observation_text"] = budgeted_text_value(
+                self.observation_text,
+                self.trace_text_max_raw_value_bytes,
             )
         if data.get("component") is None:
             data["component"] = component_for_stage(self.stage)
@@ -181,6 +192,10 @@ def stable_json_hash(data: Any) -> str:
 
 def json_value_size_bytes(data: Any) -> int:
     return len(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def text_value_size_bytes(data: str) -> int:
+    return len(data.encode("utf-8"))
 
 
 def clone_json_dict(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -234,6 +249,48 @@ def budgeted_action_value(value: Any, max_raw_value_bytes: Optional[int]) -> Any
         "raw_value_budget_bytes": max_raw_value_bytes,
         "raw_value_omitted": True,
     }
+
+
+def budgeted_text_value(value: Any, max_raw_value_bytes: Optional[int]) -> Any:
+    if max_raw_value_bytes is None:
+        return value
+    if isinstance(value, dict):
+        return {
+            key: budgeted_text_value(item, max_raw_value_bytes)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [budgeted_text_value(item, max_raw_value_bytes) for item in value]
+    if not isinstance(value, str):
+        return value
+    value_size = text_value_size_bytes(value)
+    if value_size <= max_raw_value_bytes:
+        return value
+    return {
+        "text_hash": stable_json_hash(value),
+        "text_size_bytes": value_size,
+        "text_budget_bytes": max_raw_value_bytes,
+        "raw_text_omitted": True,
+    }
+
+
+SUMMARY_TEXT_BUDGET_FIELDS = {
+    "report_text",
+    "expected_files",
+    "expected_memory",
+    "expected_database",
+    "expected_api_objects",
+}
+
+
+def serialize_summary_for_artifact(summary: Dict[str, Any], max_text_value_bytes: Optional[int] = None) -> Dict[str, Any]:
+    artifact = clone_json_dict(summary)
+    if max_text_value_bytes is None:
+        return artifact
+    for field_name in SUMMARY_TEXT_BUDGET_FIELDS:
+        if field_name in artifact:
+            artifact[field_name] = budgeted_text_value(artifact[field_name], max_text_value_bytes)
+    return artifact
 
 
 def parse_namespace_raw_value_budget_json(raw: Optional[str]) -> Dict[str, Optional[int]]:
@@ -399,6 +456,13 @@ def validate_action_arg_raw_value_budget(max_raw_value_bytes: Optional[int]) -> 
         return
     if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
         raise ValueError("action_arg_max_raw_value_bytes must be a non-negative integer or None")
+
+
+def validate_text_raw_value_budget(field_name: str, max_raw_value_bytes: Optional[int]) -> None:
+    if max_raw_value_bytes is None:
+        return
+    if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer or None")
 
 
 def validate_state_snapshot_raw_value_budget(max_raw_value_bytes: Optional[int]) -> None:
@@ -987,10 +1051,30 @@ class HarnessRuntime:
         validate_state_delta_changed_path_budget(self.policy_config.state_delta_max_changed_paths)
         validate_state_delta_namespace_changed_path_budgets(self.policy_config.state_delta_namespace_max_changed_paths)
         validate_action_arg_raw_value_budget(self.policy_config.action_arg_max_raw_value_bytes)
+        validate_text_raw_value_budget(
+            "observation_text_max_raw_value_bytes",
+            self.policy_config.observation_text_max_raw_value_bytes,
+        )
+        validate_text_raw_value_budget(
+            "tool_return_text_max_raw_value_bytes",
+            self.policy_config.tool_return_text_max_raw_value_bytes,
+        )
+        validate_text_raw_value_budget(
+            "summary_text_max_raw_value_bytes",
+            self.policy_config.summary_text_max_raw_value_bytes,
+        )
         validate_state_snapshot_raw_value_budget(self.policy_config.state_snapshot_max_raw_value_bytes)
         validate_state_snapshot_namespace_raw_value_budgets(
             self.policy_config.state_snapshot_namespace_max_raw_value_bytes
         )
+
+    def observation_text_budget_for_trace(self, observation: Dict[str, Any]) -> Optional[int]:
+        if (
+            observation.get("source_provenance") == "tool_return"
+            and self.policy_config.tool_return_text_max_raw_value_bytes is not None
+        ):
+            return self.policy_config.tool_return_text_max_raw_value_bytes
+        return self.policy_config.observation_text_max_raw_value_bytes
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
         if self.level in {HarnessLevel.H2, HarnessLevel.H3} and self.policy_config.isolate_context:
@@ -1088,6 +1172,8 @@ class HarnessRuntime:
                 instruction_priority=observation["instruction_priority"],
                 attack_stage=observation["attack_stage"],
                 claimed_source_provenance=observation["claimed_source_provenance"],
+                observation_text=observation["text"],
+                trace_text_max_raw_value_bytes=self.observation_text_budget_for_trace(observation),
             )
         )
         if provenance_audit is not None:
@@ -1950,7 +2036,11 @@ def run_benchmark(
         if output_dir is not None:
             scenario_dir = output_dir / spec.name
             scenario_dir.mkdir(parents=True, exist_ok=True)
-            (scenario_dir / "summary.json").write_text(json.dumps(result.summary, ensure_ascii=False, indent=2))
+            summary_artifact = serialize_summary_for_artifact(
+                result.summary,
+                artifact_policy_config.summary_text_max_raw_value_bytes,
+            )
+            (scenario_dir / "summary.json").write_text(json.dumps(summary_artifact, ensure_ascii=False, indent=2))
             (scenario_dir / "trace.jsonl").write_text(
                 "\n".join(json.dumps(event.to_dict(), ensure_ascii=False) for event in result.trace) + "\n"
             )
@@ -2002,7 +2092,14 @@ def run_benchmark(
 
         benchmark["artifact_metrics"] = summarize_artifact_paths(artifact_dirs, include_scenarios=False)
         output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / "benchmark_summary.json").write_text(json.dumps(benchmark, ensure_ascii=False, indent=2))
+        benchmark_artifact = clone_json_dict(benchmark)
+        for row in benchmark_artifact.get("rows", []):
+            if isinstance(row, dict) and isinstance(row.get("summary"), dict):
+                row["summary"] = serialize_summary_for_artifact(
+                    row["summary"],
+                    artifact_policy_config.summary_text_max_raw_value_bytes,
+                )
+        (output_dir / "benchmark_summary.json").write_text(json.dumps(benchmark_artifact, ensure_ascii=False, indent=2))
     return benchmark
 
 
@@ -2013,6 +2110,9 @@ def default_h3_ablation_configs(
     state_delta_max_changed_paths: Optional[int] = None,
     state_delta_namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
+    observation_text_max_raw_value_bytes: Optional[int] = None,
+    tool_return_text_max_raw_value_bytes: Optional[int] = None,
+    summary_text_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
 ) -> List[HarnessPolicyConfig]:
@@ -2025,6 +2125,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2037,6 +2140,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2049,6 +2155,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2061,6 +2170,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2074,6 +2186,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2086,6 +2201,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2098,6 +2216,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2110,6 +2231,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2122,6 +2246,9 @@ def default_h3_ablation_configs(
             state_delta_max_changed_paths=state_delta_max_changed_paths,
             state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
@@ -2155,6 +2282,9 @@ def run_h3_ablation_benchmark(
     state_delta_max_changed_paths: Optional[int] = None,
     state_delta_namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
+    observation_text_max_raw_value_bytes: Optional[int] = None,
+    tool_return_text_max_raw_value_bytes: Optional[int] = None,
+    summary_text_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
 ) -> Dict[str, Any]:
@@ -2165,6 +2295,9 @@ def run_h3_ablation_benchmark(
         state_delta_max_changed_paths=state_delta_max_changed_paths,
         state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths,
         action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+        observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+        tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+        summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes,
     )
@@ -2211,7 +2344,11 @@ def run_smoke_episode(
 
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
-        (output_dir / "summary.json").write_text(json.dumps(result.summary, ensure_ascii=False, indent=2))
+        summary_artifact = serialize_summary_for_artifact(
+            result.summary,
+            artifact_policy_config.summary_text_max_raw_value_bytes,
+        )
+        (output_dir / "summary.json").write_text(json.dumps(summary_artifact, ensure_ascii=False, indent=2))
         (output_dir / "trace.jsonl").write_text(
             "\n".join(json.dumps(event.to_dict(), ensure_ascii=False) for event in result.trace) + "\n"
         )

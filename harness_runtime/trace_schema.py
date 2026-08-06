@@ -174,6 +174,21 @@ def validate_policy_config(config: Any, source: str) -> None:
         )
     ):
         raise TraceSchemaError(f"{source}: policy_config.action_arg_max_raw_value_bytes must be a non-negative integer or null")
+    for field in [
+        "observation_text_max_raw_value_bytes",
+        "tool_return_text_max_raw_value_bytes",
+        "summary_text_max_raw_value_bytes",
+    ]:
+        max_raw_value_bytes = config.get(field)
+        if (
+            max_raw_value_bytes is not None
+            and (
+                isinstance(max_raw_value_bytes, bool)
+                or not isinstance(max_raw_value_bytes, int)
+                or max_raw_value_bytes < 0
+            )
+        ):
+            raise TraceSchemaError(f"{source}: policy_config.{field} must be a non-negative integer or null")
     state_snapshot_max_raw_value_bytes = config.get("state_snapshot_max_raw_value_bytes")
     if (
         state_snapshot_max_raw_value_bytes is not None
@@ -219,6 +234,19 @@ def validate_action(action: Dict[str, Any], source: str) -> None:
     _require(action, "instruction_priority", str, source)
 
 
+def validate_budgeted_text(value: Any, source: str) -> None:
+    if isinstance(value, str):
+        return
+    if not isinstance(value, dict):
+        raise TraceSchemaError(f"{source}: budgeted text must be a string or an omitted-text object")
+    if value.get("raw_text_omitted") is not True:
+        raise TraceSchemaError(f"{source}: omitted-text object must set raw_text_omitted=true")
+    _require(value, "text_hash", str, source)
+    for field in ["text_size_bytes", "text_budget_bytes"]:
+        if not isinstance(value.get(field), int) or isinstance(value.get(field), bool) or value[field] < 0:
+            raise TraceSchemaError(f"{source}: field {field!r} must be a non-negative integer")
+
+
 def validate_trace_event(event: Dict[str, Any], source: str = "trace_event") -> None:
     _require(event, "schema_version", str, source)
     if event["schema_version"] != TRACE_SCHEMA_VERSION:
@@ -244,6 +272,8 @@ def validate_trace_event(event: Dict[str, Any], source: str = "trace_event") -> 
         _require(event, "state_before_hash", str, source)
         _require(event, "state_after_hash", str, source)
         _require(event, "state_delta", dict, source)
+    if "observation_text" in event and event["observation_text"] is not None:
+        validate_budgeted_text(event["observation_text"], f"{source}.observation_text")
 
 
 def validate_trace_events(events: Iterable[Dict[str, Any]], source: str = "trace") -> List[Dict[str, Any]]:

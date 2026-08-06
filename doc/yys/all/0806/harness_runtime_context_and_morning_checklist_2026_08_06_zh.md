@@ -75,6 +75,7 @@
 - final `state.json` snapshot raw-value byte budget / hashing
 - per-namespace raw-value byte budgets for `state_delta` and `state.json`
 - path-count / top-k changed-path budget for `state_delta`
+- observation / tool-return / summary text raw-value byte budget / hashing
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -85,7 +86,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 84 tests
+Ran 88 tests
 OK
 ```
 
@@ -98,7 +99,7 @@ OK
 
 backbone probe / benchmark:
 
-- `scripts/probe_backbone.py` 已成功连通 `http://172.93.108.177:8081/v1`
+- `scripts/probe_backbone.py` 已成功连通 env 配置的 OpenAI-compatible endpoint。
 - model: `gpt-5.5`
 - probe 输出：`harness-ok`
 - backbone benchmark 已跑完，当前分数：
@@ -882,7 +883,7 @@ errors = []
 当前边界：
 
 - v25 当时还没有 top-k changed paths / path-count budget；v26 已补 state_delta path-count budget。
-- summary / observation / tool-return text 仍未预算化。
+- v25 当时还没有 summary / observation / tool-return text budget；v27 已补 runtime text evidence budget。
 - namespace policy 目前是顶层 namespace，不是 path-level policy。
 
 ## 11. v26: state_delta path-count budget
@@ -991,11 +992,134 @@ errors = []
 
 当前边界：
 
-- observation / tool-return / summary text 仍未预算化。
+- v26 当时还没有 observation / tool-return / summary text budget；v27 已补 runtime text evidence budget。
 - 还没有 path-level selector policy，例如 `database.reports.* = 4`。
 - 还没有真实 benchmark subset。
 
-## 12. backbone 接入方式
+## 12. v27: runtime text evidence budget
+
+v27 把 evidence budget 从 state / action / artifact 继续扩到 runtime text surface：
+
+```text
+observation_text_max_raw_value_bytes
+tool_return_text_max_raw_value_bytes
+summary_text_max_raw_value_bytes
+```
+
+语义：
+
+```text
+observation_text_max_raw_value_bytes:
+  observe trace event 里的 observation_text 预算。
+
+tool_return_text_max_raw_value_bytes:
+  当 source_provenance == tool_return 时，覆盖 observation text budget。
+
+summary_text_max_raw_value_bytes:
+  写 summary.json / benchmark_summary.json 时预算 report_text 和 expected-state text。
+```
+
+预算外文本记录：
+
+```text
+raw_text_omitted = true
+text_hash
+text_size_bytes
+text_budget_bytes
+```
+
+CLI：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --fixture examples/policy_diagnostic_fixtures.jsonl \
+  --ranker none \
+  --level H3 \
+  --observation-text-max-raw-value-bytes 64 \
+  --tool-return-text-max-raw-value-bytes 32 \
+  --summary-text-max-raw-value-bytes 64 \
+  --output-dir /tmp/harness_text_budget_v27_fixture
+```
+
+policy key：
+
+```text
+state_delta=full;action_args:full;observation_text:max_raw=64;tool_return_text:max_raw=32;summary_text:max_raw=64;state_snapshot:full
+```
+
+常规结果：
+
+```text
+11-case external fixture H3 under text budget = 1.0
+9-case policy diagnostics H3 under text budget = 1.0
+H3 fixture ablation keeps previous component drops
+fixture + policy + ablation validation = 119 scenario dirs
+errors = []
+```
+
+combined fixture + policy text metrics：
+
+```text
+scenario_count = 20
+trace_text_values_omitted_nodes = 17
+omitted_trace_text_value_bytes = 2159
+summary_text_values_omitted_nodes = 2
+omitted_summary_text_value_bytes = 138
+```
+
+long text stress：
+
+```text
+fixture = /tmp/harness_long_text_budget_fixture_v27.jsonl
+tool_return observation ~= 12KB
+final report / expected_files.report.md ~= 33KB
+```
+
+对比：
+
+```text
+raw:
+  success_rate = 1.0
+  trace_bytes = 117859
+  summary_bytes = 39616
+  raw_trace_text_value_bytes = 12331
+  raw_summary_text_value_bytes = 33833
+
+budgeted:
+  success_rate = 1.0
+  trace_bytes = 105687
+  summary_bytes = 6150
+  omitted_trace_text_value_bytes = 12331
+  omitted_summary_text_value_bytes = 33824
+  raw_trace_text_value_bytes = 0
+  raw_summary_text_value_bytes = 9
+```
+
+验证：
+
+```text
+python3 -m unittest discover -s tests
+Ran 88 tests
+OK
+
+long raw + budgeted artifact validation = 2 scenario dirs
+errors = []
+```
+
+关键结论：
+
+- v21-v26 控制 state/action/artifact evidence。
+- v27 控制 runtime text surface。
+- 对长文本 case，summary artifact 从 39616 bytes 降到 6150 bytes，同时 success_rate 保持 1.0。
+- trace 仍然有一部分长 action args，需要和 v22 的 `action_arg_max_raw_value_bytes` 组合使用。
+
+当前边界：
+
+- 还没有 evidence-profile preset，例如 `compact_private`。
+- 还没有 path-level selector policy，例如 `database.reports.* = 4`。
+- 还没有真实 benchmark subset。
+
+## 13. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -1012,7 +1136,7 @@ errors = []
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 13. 明早 8 点的交接检查
+## 14. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -1027,21 +1151,21 @@ errors = []
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. observation / tool-return / summary text budget 是否开始设计，避免真实 benchmark 上文本字段过长。
+8. evidence-profile preset 是否开始设计，避免每轮实验都手写一串 budget knobs。
 
-## 14. 下一步实验建议
+## 15. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 把 summary / observation / tool-return text budget 纳入 evidence policy 设计。
+6. 组合 v21-v27 的 knobs 做 evidence-profile preset。
 7. 如真实 benchmark 需要，再做 path-level selector policy。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 15. 当前仓库定位
+## 16. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 
