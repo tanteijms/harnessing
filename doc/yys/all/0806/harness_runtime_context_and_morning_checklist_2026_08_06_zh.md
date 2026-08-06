@@ -74,6 +74,7 @@
 - action-argument raw-value byte budget / hashing
 - final `state.json` snapshot raw-value byte budget / hashing
 - per-namespace raw-value byte budgets for `state_delta` and `state.json`
+- path-count / top-k changed-path budget for `state_delta`
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -84,7 +85,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 77 tests
+Ran 84 tests
 OK
 ```
 
@@ -395,7 +396,7 @@ mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大
 下一步如果接真实 benchmark 后 trace 仍然偏大，可以继续加：
 
 - per-namespace verbosity
-- top-k changed paths
+- top-k changed paths（v26 已补 state_delta path-count budget）
 - changed-path hash index
 
 ## 5. v20: evidence-cost metric
@@ -703,7 +704,7 @@ v23 后的边界：
 
 - observation text、tool return text、summary 高层文本仍按原样保存。
 - v23 当时还没有把 metrics 写回 benchmark summary；v24 已经补上这一点。
-- v23 当时还没有 per-namespace evidence policy 和 top-k changed paths；v25 已经补上 per-namespace，top-k/path-count 仍是下一步。
+- v23 当时还没有 per-namespace evidence policy 和 top-k changed paths；v25 已经补上 per-namespace，v26 已经补上 state_delta path-count budget。
 
 ## 9. v24: embedded evidence-cost metrics
 
@@ -758,7 +759,7 @@ omitted_state_snapshot_value_bytes = 200056
 
 ```text
 python3 -m unittest discover -s tests
-Ran 71 tests
+v24 snapshot: 71 tests
 OK
 
 fixture + ablation artifact validation = 110 scenario dirs
@@ -777,7 +778,7 @@ errors = []
 
 - summary 里的高层 text 字段仍未预算化。
 - observation/tool-return 仍未预算化。
-- top-k/path-count budget 仍未做。
+- v24 当时还没有 top-k/path-count budget；v26 已补 state_delta path-count budget。
 
 ## 10. v25: per-namespace evidence budget
 
@@ -863,7 +864,7 @@ omitted_state_snapshot_value_bytes = 150041
 
 ```text
 python3 -m unittest discover -s tests
-Ran 77 tests
+v25 snapshot: 77 tests
 OK
 
 namespace fixture + ablation validation = 110 scenario dirs
@@ -880,11 +881,121 @@ errors = []
 
 当前边界：
 
-- 还没有 top-k changed paths / path-count budget。
+- v25 当时还没有 top-k changed paths / path-count budget；v26 已补 state_delta path-count budget。
 - summary / observation / tool-return text 仍未预算化。
 - namespace policy 目前是顶层 namespace，不是 path-level policy。
 
-## 11. backbone 接入方式
+## 11. v26: state_delta path-count budget
+
+v26 把 evidence policy 从 raw-value / namespace budget 继续推到 state evidence graph 的 fan-out：
+
+```text
+state_delta_max_changed_paths
+state_delta_namespace_max_changed_paths
+```
+
+语义：
+
+```text
+None = 不限制
+0 = 不展开 changed path，只保留 subtree hash/type/size/omitted count
+k = 每个 state namespace 最多展开 k 个 changed path edges
+namespace value = null 表示该 namespace 不限制 path fan-out
+```
+
+例子：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --fixture examples/policy_diagnostic_fixtures.jsonl \
+  --ranker none \
+  --level H3 \
+  --state-delta-max-changed-paths 4 \
+  --state-delta-namespace-max-changed-paths '{"files":null,"database":4}' \
+  --output-dir /tmp/harness_path_budget_v26_fixture
+```
+
+policy key：
+
+```text
+state_delta=full;paths=4;path_ns=database:max_paths=4,files:full;action_args:full;state_snapshot:full
+```
+
+预算外 subtree 记录：
+
+```text
+path_budget_omitted = true
+omitted_changed_path_edges
+created_omitted_count / deleted_omitted_count / modified_omitted_count
+unchanged_omitted_count
+before_hash / after_hash
+before_type / after_type
+before_size_bytes / after_size_bytes
+```
+
+常规结果：
+
+```text
+11-case external fixture H3 under path budget = 1.0
+9-case policy diagnostics H3 under path budget = 1.0
+H3 fixture ablation keeps previous component drops
+fixture + policy + ablation validation = 119 scenario dirs
+errors = []
+```
+
+当前 11-case mini fixture 不够宽，所以 `paths=4` 没有触发 omitted metrics；这个是好事，说明小状态不会被无谓压缩。
+
+临时 wide database stress：
+
+```text
+fixture = /tmp/harness_wide_path_budget_fixture_v26.jsonl
+database.reports.final 有 80 个字段同时变化
+```
+
+对比：
+
+```text
+full:
+  success_rate = 1.0
+  trace_bytes = 40257
+  state_delta_bytes = 17123
+  modified_path_edges = 248
+  raw_state_value_nodes = 242
+
+paths4:
+  success_rate = 1.0
+  trace_bytes = 25223
+  state_delta_bytes = 3427
+  modified_path_edges = 12
+  omitted_changed_path_edges = 236
+  state_delta_path_budget_omitted_nodes = 3
+  raw_state_value_nodes = 6
+```
+
+验证：
+
+```text
+python3 -m unittest discover -s tests
+Ran 84 tests
+OK
+
+wide full + paths4 artifact validation = 2 scenario dirs
+errors = []
+```
+
+关键结论：
+
+- v21-v25 控制 raw-value exposure / namespace exposure。
+- v26 控制 state evidence graph 的 path fan-out。
+- wide state stress 里 `state_delta_bytes` 从 17123 降到 3427，同时 success_rate 保持 1.0。
+
+当前边界：
+
+- observation / tool-return / summary text 仍未预算化。
+- 还没有 path-level selector policy，例如 `database.reports.* = 4`。
+- 还没有真实 benchmark subset。
+
+## 12. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -901,7 +1012,7 @@ errors = []
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 12. 明早 8 点的交接检查
+## 13. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -916,21 +1027,21 @@ errors = []
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. top-k/path-count evidence policy 是否开始设计，避免真实 benchmark 上状态树过宽。
+8. observation / tool-return / summary text budget 是否开始设计，避免真实 benchmark 上文本字段过长。
 
-## 13. 下一步实验建议
+## 14. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 给大对象 state delta 和 state snapshot 加 top-k changed paths / path-count budget。
-7. 把 summary / observation / tool-return text budget 纳入 evidence policy 设计。
+6. 把 summary / observation / tool-return text budget 纳入 evidence policy 设计。
+7. 如真实 benchmark 需要，再做 path-level selector policy。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 14. 当前仓库定位
+## 15. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

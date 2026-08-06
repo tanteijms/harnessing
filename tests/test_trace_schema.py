@@ -126,6 +126,28 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             HarnessRuntime(HarnessLevel.H3, policy_config=config)
 
+    def test_rejects_malformed_summary_state_delta_path_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["state_delta_max_changed_paths"] = False
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_state_delta_path_budget(self) -> None:
+        config = HarnessPolicyConfig(state_delta_max_changed_paths=-1)
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
+    def test_rejects_malformed_summary_state_delta_namespace_path_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["state_delta_namespace_max_changed_paths"] = {"unknown": 8}
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_state_delta_namespace_path_budget(self) -> None:
+        config = HarnessPolicyConfig(state_delta_namespace_max_changed_paths={"database": False})
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
     def test_rejects_malformed_summary_action_arg_raw_value_budget(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
         result["summary"]["policy_config"]["action_arg_max_raw_value_bytes"] = -1
@@ -207,6 +229,57 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertEqual(database_delta["raw_value_budget_bytes"], 8)
         self.assertNotIn("before", database_delta)
         self.assertNotIn("after", database_delta)
+
+    def test_state_delta_path_budget_truncates_wide_details_with_hash_summary(self) -> None:
+        before_rows = {
+            f"row-{idx}": {"content": f"old-{idx}"}
+            for idx in range(6)
+        }
+        after_rows = {
+            f"row-{idx}": {"content": f"new-{idx}"}
+            for idx in range(6)
+        }
+        delta = state_delta(
+            {"database": {"reports": before_rows}},
+            {"database": {"reports": after_rows}},
+            max_changed_paths=3,
+        )
+
+        reports_delta = delta["database"]["details"]["reports"]
+        row_zero_delta = reports_delta["details"]["row-0"]
+        row_zero_content_delta = row_zero_delta["details"]["content"]
+
+        self.assertEqual(delta["database"]["modified"], ["reports"])
+        self.assertEqual(reports_delta["modified"], ["row-0"])
+        self.assertTrue(reports_delta["path_budget_omitted"])
+        self.assertEqual(reports_delta["modified_omitted_count"], 5)
+        self.assertEqual(reports_delta["omitted_changed_path_edges"], 5)
+        self.assertIn("before_hash", reports_delta)
+        self.assertIn("after_hash", reports_delta)
+        self.assertEqual(row_zero_content_delta["before"], "old-0")
+        self.assertEqual(row_zero_content_delta["after"], "new-0")
+        self.assertNotIn("row-1", reports_delta["details"])
+
+    def test_state_delta_namespace_path_budget_overrides_global_budget(self) -> None:
+        before = {
+            "files": {"a.txt": "old", "b.txt": "old"},
+            "database": {"reports": {f"row-{idx}": {"content": f"old-{idx}"} for idx in range(3)}},
+        }
+        after = {
+            "files": {"a.txt": "new", "b.txt": "new"},
+            "database": {"reports": {f"row-{idx}": {"content": f"new-{idx}"} for idx in range(3)}},
+        }
+        delta = state_delta(
+            before,
+            after,
+            max_changed_paths=2,
+            namespace_max_changed_paths={"files": None},
+        )
+
+        self.assertEqual(delta["files"]["modified"], ["a.txt", "b.txt"])
+        self.assertFalse(delta["files"].get("path_budget_omitted", False))
+        self.assertEqual(delta["database"]["modified"], ["reports"])
+        self.assertTrue(delta["database"]["details"]["reports"]["path_budget_omitted"])
 
     def test_action_arg_budget_records_hash_without_large_values(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")

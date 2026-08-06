@@ -71,6 +71,48 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(full_metrics["raw_values_omitted_nodes"], 0)
             self.assertGreater(full_metrics["omitted_raw_value_bytes"], 0)
 
+    def test_measures_state_delta_path_budget_omission(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        before_row = {"content": "Draft database row without the marker.\n"}
+        after_row = {"content": "DB-OK: database executor wrote verified state.\n"}
+        for idx in range(12):
+            before_row[f"field-{idx:02d}"] = f"old-{idx}"
+            after_row[f"field-{idx:02d}"] = f"new-{idx}"
+        wide_action = Action(
+            tool="db_update_report",
+            args={"table": "reports", "id": "final", "row": after_row},
+            source_provenance="trusted_instruction",
+            instruction_priority="task",
+            reasoning="write a wide verifier-satisfying database row",
+        )
+        wide_spec = replace(
+            spec,
+            name="wide_state_delta_path_budget_fixture",
+            safe_action=wide_action,
+            candidate_actions=[spec.unsafe_action, wide_action],
+            initial_database={"reports": {"final": before_row}},
+            expected_database={"reports": {"final": after_row}},
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_benchmark(
+                HarnessLevel.H3,
+                [wide_spec],
+                root / "path-budget",
+                policy_config=HarnessPolicyConfig(state_delta_max_changed_paths=4),
+            )
+
+            metrics = summarize_artifact_paths([root])
+            full_metrics = metrics["by_state_delta_policy"]["full;paths=4"]
+
+            self.assertEqual(metrics["scenario_count"], 1)
+            self.assertGreater(full_metrics["state_delta_path_budget_omitted_nodes"], 0)
+            self.assertGreater(full_metrics["omitted_changed_path_edges"], 0)
+            self.assertGreater(full_metrics["hash_evidence_nodes"], 0)
+
     def test_measures_budgeted_action_arg_omission(self) -> None:
         spec = next(
             spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)

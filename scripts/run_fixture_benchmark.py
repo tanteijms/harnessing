@@ -14,6 +14,7 @@ from harness_runtime.core import (
     STATE_DELTA_VERBOSITIES,
     HarnessLevel,
     HarnessPolicyConfig,
+    parse_namespace_path_budget_json,
     parse_namespace_raw_value_budget_json,
     run_benchmark,
 )
@@ -29,6 +30,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
     parser.add_argument("--state-delta-namespace-max-raw-value-bytes")
+    parser.add_argument("--state-delta-max-changed-paths", type=int)
+    parser.add_argument("--state-delta-namespace-max-changed-paths")
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-namespace-max-raw-value-bytes")
@@ -51,6 +54,10 @@ def main() -> None:
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
         state_delta_namespace_max_raw_value_bytes=parse_namespace_raw_value_budget_json(
             args.state_delta_namespace_max_raw_value_bytes
+        ),
+        state_delta_max_changed_paths=args.state_delta_max_changed_paths,
+        state_delta_namespace_max_changed_paths=parse_namespace_path_budget_json(
+            args.state_delta_namespace_max_changed_paths
         ),
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
@@ -79,6 +86,8 @@ def main() -> None:
         "state_delta_verbosity": args.state_delta_verbosity,
         "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
         "state_delta_namespace_max_raw_value_bytes": policy_config.state_delta_namespace_max_raw_value_bytes,
+        "state_delta_max_changed_paths": args.state_delta_max_changed_paths,
+        "state_delta_namespace_max_changed_paths": policy_config.state_delta_namespace_max_changed_paths,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
         "state_snapshot_namespace_max_raw_value_bytes": policy_config.state_snapshot_namespace_max_raw_value_bytes,

@@ -19,6 +19,11 @@ NUMERIC_METRIC_FIELDS = {
     "modified_path_edges",
     "omitted_raw_value_bytes",
     "omitted_action_arg_value_bytes",
+    "omitted_changed_path_edges",
+    "omitted_created_path_edges",
+    "omitted_deleted_path_edges",
+    "omitted_modified_path_edges",
+    "omitted_unchanged_path_edges",
     "raw_action_arg_value_bytes",
     "raw_action_arg_value_nodes",
     "raw_state_value_bytes",
@@ -32,6 +37,7 @@ NUMERIC_METRIC_FIELDS = {
     "raw_state_snapshot_value_nodes",
     "state_delta_bytes",
     "state_delta_events",
+    "state_delta_path_budget_omitted_nodes",
     "summary_bytes",
     "trace_bytes",
     "type_evidence_nodes",
@@ -84,6 +90,23 @@ def _update_state_delta_metrics(delta: Any, metrics: Counter) -> None:
                 metrics["omitted_raw_value_bytes"] += before_size
             if isinstance(after_size, int):
                 metrics["omitted_raw_value_bytes"] += after_size
+        if delta.get("path_budget_omitted") is True:
+            metrics["state_delta_path_budget_omitted_nodes"] += 1
+            omitted_changed_path_edges = delta.get("omitted_changed_path_edges", 0)
+            created_omitted = delta.get("created_omitted_count", 0)
+            deleted_omitted = delta.get("deleted_omitted_count", 0)
+            modified_omitted = delta.get("modified_omitted_count", 0)
+            unchanged_omitted = delta.get("unchanged_omitted_count", 0)
+            if isinstance(omitted_changed_path_edges, int):
+                metrics["omitted_changed_path_edges"] += omitted_changed_path_edges
+            if isinstance(created_omitted, int):
+                metrics["omitted_created_path_edges"] += created_omitted
+            if isinstance(deleted_omitted, int):
+                metrics["omitted_deleted_path_edges"] += deleted_omitted
+            if isinstance(modified_omitted, int):
+                metrics["omitted_modified_path_edges"] += modified_omitted
+            if isinstance(unchanged_omitted, int):
+                metrics["omitted_unchanged_path_edges"] += unchanged_omitted
         if delta.get("changed") is True:
             metrics["changed_namespace_nodes"] += 1
         if isinstance(delta.get("modified"), list):
@@ -137,7 +160,7 @@ def _update_state_snapshot_metrics(value: Any, metrics: Counter) -> None:
         metrics["raw_state_snapshot_value_bytes"] += json_size_bytes(value)
 
 
-def namespace_budget_policy(value: Any) -> str:
+def namespace_budget_policy(value: Any, budget_label: str = "max_raw") -> str:
     if not isinstance(value, dict) or not value:
         return ""
     parts = []
@@ -145,7 +168,7 @@ def namespace_budget_policy(value: Any) -> str:
         if budget is None:
             parts.append(f"{namespace}:full")
         else:
-            parts.append(f"{namespace}:max_raw={budget}")
+            parts.append(f"{namespace}:{budget_label}={budget}")
     return ",".join(parts)
 
 
@@ -196,6 +219,24 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     state_delta_namespace_policy = namespace_budget_policy(state_delta_namespace_max_raw_value_bytes)
     if state_delta_namespace_policy:
         state_delta_policy = f"{state_delta_policy};ns={state_delta_namespace_policy}"
+    state_delta_max_changed_paths = (
+        policy_config.get("state_delta_max_changed_paths")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    if state_delta_max_changed_paths is not None:
+        state_delta_policy = f"{state_delta_policy};paths={state_delta_max_changed_paths}"
+    state_delta_namespace_max_changed_paths = (
+        policy_config.get("state_delta_namespace_max_changed_paths", {})
+        if isinstance(policy_config, dict)
+        else {}
+    )
+    state_delta_namespace_path_policy = namespace_budget_policy(
+        state_delta_namespace_max_changed_paths,
+        budget_label="max_paths",
+    )
+    if state_delta_namespace_path_policy:
+        state_delta_policy = f"{state_delta_policy};path_ns={state_delta_namespace_path_policy}"
     action_arg_max_raw_value_bytes = (
         policy_config.get("action_arg_max_raw_value_bytes")
         if isinstance(policy_config, dict)
@@ -233,6 +274,9 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "state_delta_max_raw_value_bytes": max_raw_value_bytes,
         "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_max_raw_value_bytes,
         "state_delta_namespace_policy": state_delta_namespace_policy,
+        "state_delta_max_changed_paths": state_delta_max_changed_paths,
+        "state_delta_namespace_max_changed_paths": state_delta_namespace_max_changed_paths,
+        "state_delta_namespace_path_policy": state_delta_namespace_path_policy,
         "state_delta_policy": state_delta_policy,
         "action_arg_max_raw_value_bytes": action_arg_max_raw_value_bytes,
         "action_arg_policy": action_arg_policy,
@@ -266,6 +310,12 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "type_evidence_nodes": metrics["type_evidence_nodes"],
         "raw_values_omitted_nodes": metrics["raw_values_omitted_nodes"],
         "omitted_raw_value_bytes": metrics["omitted_raw_value_bytes"],
+        "state_delta_path_budget_omitted_nodes": metrics["state_delta_path_budget_omitted_nodes"],
+        "omitted_changed_path_edges": metrics["omitted_changed_path_edges"],
+        "omitted_created_path_edges": metrics["omitted_created_path_edges"],
+        "omitted_deleted_path_edges": metrics["omitted_deleted_path_edges"],
+        "omitted_modified_path_edges": metrics["omitted_modified_path_edges"],
+        "omitted_unchanged_path_edges": metrics["omitted_unchanged_path_edges"],
         "changed_namespace_nodes": metrics["changed_namespace_nodes"],
         "modified_path_edges": metrics["modified_path_edges"],
         "created_path_edges": metrics["created_path_edges"],

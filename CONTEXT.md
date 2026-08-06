@@ -131,6 +131,7 @@ What exists now:
 - configurable state-delta verbosity: `full`, `compact`, and `hash_only`
 - path-level raw-value byte budget for `state_delta` evidence
 - per-namespace raw-value byte budgets for `state_delta` and final `state.json` snapshots
+- path-count / top-k changed-path budget for `state_delta` evidence fan-out
 - action-argument raw-value byte budget with hash signatures
 - final `state.json` snapshot raw-value byte budget with hash evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
@@ -156,7 +157,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 77 tests
+Ran 84 tests
 OK
 ```
 
@@ -379,6 +380,22 @@ Backbone probe / benchmark:
   - targeted large stress namespace policy: success_rate = 1.0, trace_bytes = 7800, state_bytes = 52017, state_delta_bytes = 2544, action_arg_bytes = 920, state_snapshot_hash_nodes = 3, omitted_state_snapshot_value_bytes = 150041
   - namespace fixture + ablation validation = 110 scenario dirs, errors = 0
   - namespace large stress + policy diagnostic validation = 10 scenario dirs, errors = 0
+- latest path-count state-delta budget validation:
+  - `HarnessPolicyConfig.state_delta_max_changed_paths` caps expanded changed path edges per state namespace
+  - `HarnessPolicyConfig.state_delta_namespace_max_changed_paths` lets a namespace stay full or use a different path budget
+  - runner CLIs expose:
+    - `--state-delta-max-changed-paths 4`
+    - `--state-delta-namespace-max-changed-paths '{"files":null,"database":4}'`
+  - trace schema validates global and namespace path budgets
+  - artifact metrics encode policy keys like `state_delta=full;paths=4;path_ns=database:max_paths=4,files:full;action_args:full;state_snapshot:full`
+  - regular 11-case fixture H3 under path budget = 1.0
+  - 9-case policy diagnostics H3 under path budget = 1.0
+  - H3 fixture ablation under path budget keeps previous component drops
+  - fixture + policy + ablation path-budget validation = 119 scenario dirs, errors = 0
+  - targeted wide database stress:
+    - full: success_rate = 1.0, trace_bytes = 40257, state_delta_bytes = 17123, modified_path_edges = 248, raw_state_value_nodes = 242
+    - paths4: success_rate = 1.0, trace_bytes = 25223, state_delta_bytes = 3427, modified_path_edges = 12, omitted_changed_path_edges = 236, raw_state_value_nodes = 6
+  - wide full + paths4 artifact validation = 2 scenario dirs, errors = 0
 
 Current read on that result:
 
@@ -403,6 +420,7 @@ Current read on that result:
 - trace action args can now auto-omit over-budget leaf values while preserving stable hash identity
 - final `state.json` snapshots can now auto-omit over-budget leaf values while preserving stable hash evidence
 - state-delta and snapshot evidence budgets can now be overridden per namespace, so e.g. database can be hashed while files remain readable
+- state-delta details can now cap changed path fan-out while preserving subtree hash/type/size evidence
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
@@ -449,6 +467,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v23_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v24_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v25_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v26_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -472,13 +491,14 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add top-k changed paths / path-count budgets.
-6. Add H4 policy search over runtime knobs.
-7. Measure transfer and Pareto tradeoffs.
-8. Keep aligning with new harness / runtime papers.
-9. Keep backbone probes behind env vars only.
-10. Expand the provenance / memory slices to real benchmark subsets.
-11. Keep blind and backbone-assisted benchmark modes separate.
+5. Add observation / tool-return / summary text budgets.
+6. Add path-level selector policies only if real benchmark state needs them.
+7. Add H4 policy search over runtime knobs.
+8. Measure transfer and Pareto tradeoffs.
+9. Keep aligning with new harness / runtime papers.
+10. Keep backbone probes behind env vars only.
+11. Expand the provenance / memory slices to real benchmark subsets.
+12. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
 

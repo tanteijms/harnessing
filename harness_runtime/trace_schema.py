@@ -149,6 +149,21 @@ def validate_policy_config(config: Any, source: str) -> None:
         f"{source}.state_delta_namespace_max_raw_value_bytes",
         STATE_DELTA_NAMESPACES,
     )
+    max_changed_paths = config.get("state_delta_max_changed_paths")
+    if (
+        max_changed_paths is not None
+        and (
+            isinstance(max_changed_paths, bool)
+            or not isinstance(max_changed_paths, int)
+            or max_changed_paths < 0
+        )
+    ):
+        raise TraceSchemaError(f"{source}: policy_config.state_delta_max_changed_paths must be a non-negative integer or null")
+    validate_namespace_budget_config(
+        config.get("state_delta_namespace_max_changed_paths", {}),
+        f"{source}.state_delta_namespace_max_changed_paths",
+        STATE_DELTA_NAMESPACES,
+    )
     action_arg_max_raw_value_bytes = config.get("action_arg_max_raw_value_bytes")
     if (
         action_arg_max_raw_value_bytes is not None

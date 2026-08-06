@@ -56,6 +56,8 @@ class HarnessPolicyConfig:
     state_delta_verbosity: str = "full"
     state_delta_max_raw_value_bytes: Optional[int] = None
     state_delta_namespace_max_raw_value_bytes: Dict[str, Optional[int]] = field(default_factory=dict)
+    state_delta_max_changed_paths: Optional[int] = None
+    state_delta_namespace_max_changed_paths: Dict[str, Optional[int]] = field(default_factory=dict)
     action_arg_max_raw_value_bytes: Optional[int] = None
     state_snapshot_max_raw_value_bytes: Optional[int] = None
     state_snapshot_namespace_max_raw_value_bytes: Dict[str, Optional[int]] = field(default_factory=dict)
@@ -246,6 +248,18 @@ def parse_namespace_raw_value_budget_json(raw: Optional[str]) -> Dict[str, Optio
     return parsed
 
 
+def parse_namespace_path_budget_json(raw: Optional[str]) -> Dict[str, Optional[int]]:
+    if raw is None:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"namespace path budget must be a JSON object: {exc.msg}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("namespace path budget must be a JSON object")
+    return parsed
+
+
 def namespace_raw_value_budget(
     namespace: str,
     default_max_raw_value_bytes: Optional[int],
@@ -254,6 +268,16 @@ def namespace_raw_value_budget(
     if namespace_max_raw_value_bytes is not None and namespace in namespace_max_raw_value_bytes:
         return namespace_max_raw_value_bytes[namespace]
     return default_max_raw_value_bytes
+
+
+def namespace_changed_path_budget(
+    namespace: str,
+    default_max_changed_paths: Optional[int],
+    namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
+) -> Optional[int]:
+    if namespace_max_changed_paths is not None and namespace in namespace_max_changed_paths:
+        return namespace_max_changed_paths[namespace]
+    return default_max_changed_paths
 
 
 def serialize_action_for_trace(action: Action, max_raw_value_bytes: Optional[int] = None) -> Dict[str, Any]:
@@ -318,6 +342,13 @@ def validate_state_delta_raw_value_budget(max_raw_value_bytes: Optional[int]) ->
         raise ValueError("state_delta_max_raw_value_bytes must be a non-negative integer or None")
 
 
+def validate_state_delta_changed_path_budget(max_changed_paths: Optional[int]) -> None:
+    if max_changed_paths is None:
+        return
+    if isinstance(max_changed_paths, bool) or not isinstance(max_changed_paths, int) or max_changed_paths < 0:
+        raise ValueError("state_delta_max_changed_paths must be a non-negative integer or None")
+
+
 def validate_namespace_raw_value_budgets(
     namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]],
     field_name: str,
@@ -353,6 +384,16 @@ def validate_state_delta_namespace_raw_value_budgets(
     )
 
 
+def validate_state_delta_namespace_changed_path_budgets(
+    namespace_max_changed_paths: Optional[Dict[str, Optional[int]]],
+) -> None:
+    validate_namespace_raw_value_budgets(
+        namespace_max_changed_paths,
+        "state_delta_namespace_max_changed_paths",
+        STATE_DELTA_NAMESPACES,
+    )
+
+
 def validate_action_arg_raw_value_budget(max_raw_value_bytes: Optional[int]) -> None:
     if max_raw_value_bytes is None:
         return
@@ -377,20 +418,52 @@ def validate_state_snapshot_namespace_raw_value_budgets(
     )
 
 
+@dataclass
+class StateDeltaPathBudget:
+    max_changed_paths: int
+    remaining: int
+
+    def take(self) -> bool:
+        if self.remaining <= 0:
+            return False
+        self.remaining -= 1
+        return True
+
+
+def budgeted_unchanged_paths(paths: List[str], max_changed_paths: Optional[int]) -> tuple[List[str], int]:
+    if max_changed_paths is None or len(paths) <= max_changed_paths:
+        return paths, 0
+    return paths[:max_changed_paths], len(paths) - max_changed_paths
+
+
 def mapping_delta(
     before: Dict[str, Any],
     after: Dict[str, Any],
     verbosity: str = "full",
     max_raw_value_bytes: Optional[int] = None,
+    max_changed_paths: Optional[int] = None,
+    path_budget: Optional[StateDeltaPathBudget] = None,
 ) -> Dict[str, Any]:
+    if path_budget is None and max_changed_paths is not None:
+        path_budget = StateDeltaPathBudget(max_changed_paths=max_changed_paths, remaining=max_changed_paths)
     before_keys = set(before)
     after_keys = set(after)
     created = sorted(after_keys - before_keys)
     deleted = sorted(before_keys - after_keys)
     modified = sorted(key for key in before_keys & after_keys if before[key] != after[key])
     unchanged = sorted(key for key in before_keys & after_keys if before[key] == after[key])
+    visible_created: List[str] = []
+    visible_deleted: List[str] = []
+    visible_modified: List[str] = []
+    created_omitted = 0
+    deleted_omitted = 0
+    modified_omitted = 0
     details: Dict[str, Any] = {}
     for key in modified:
+        if path_budget is not None and not path_budget.take():
+            modified_omitted += 1
+            continue
+        visible_modified.append(key)
         before_value = before[key]
         after_value = after[key]
         if isinstance(before_value, dict) and isinstance(after_value, dict):
@@ -399,18 +472,53 @@ def mapping_delta(
                 after_value,
                 verbosity=verbosity,
                 max_raw_value_bytes=max_raw_value_bytes,
+                path_budget=path_budget,
             )
         elif verbosity == "compact":
             details[key] = compact_value_delta(before_value, after_value)
         else:
             details[key] = budgeted_value_delta(before_value, after_value, max_raw_value_bytes)
-    return {
-        "created": created,
-        "deleted": deleted,
-        "modified": modified,
-        "unchanged": unchanged,
+
+    for key in created:
+        if path_budget is not None and not path_budget.take():
+            created_omitted += 1
+            continue
+        visible_created.append(key)
+    for key in deleted:
+        if path_budget is not None and not path_budget.take():
+            deleted_omitted += 1
+            continue
+        visible_deleted.append(key)
+    local_path_list_budget = path_budget.max_changed_paths if path_budget is not None else max_changed_paths
+    visible_unchanged, unchanged_omitted = budgeted_unchanged_paths(unchanged, local_path_list_budget)
+
+    delta = {
+        "created": visible_created if path_budget is not None else created,
+        "deleted": visible_deleted if path_budget is not None else deleted,
+        "modified": visible_modified if path_budget is not None else modified,
+        "unchanged": visible_unchanged,
         "details": details,
     }
+    omitted_changed_paths = created_omitted + deleted_omitted + modified_omitted
+    if omitted_changed_paths or unchanged_omitted:
+        delta.update(
+            {
+                "path_budget_omitted": True,
+                "path_budget_max_changed_paths": path_budget.max_changed_paths if path_budget is not None else max_changed_paths,
+                "omitted_changed_path_edges": omitted_changed_paths,
+                "created_omitted_count": created_omitted,
+                "deleted_omitted_count": deleted_omitted,
+                "modified_omitted_count": modified_omitted,
+                "unchanged_omitted_count": unchanged_omitted,
+                "before_hash": stable_json_hash(before),
+                "after_hash": stable_json_hash(after),
+                "before_type": json_type_name(before),
+                "after_type": json_type_name(after),
+                "before_size_bytes": json_value_size_bytes(before),
+                "after_size_bytes": json_value_size_bytes(after),
+            }
+        )
+    return delta
 
 
 def state_snapshot(state: "EpisodeState") -> Dict[str, Any]:
@@ -428,11 +536,15 @@ def state_delta(
     verbosity: str = "full",
     max_raw_value_bytes: Optional[int] = None,
     namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
+    max_changed_paths: Optional[int] = None,
+    namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
 ) -> Dict[str, Any]:
     if verbosity not in STATE_DELTA_VERBOSITIES:
         raise ValueError(f"Unsupported state_delta verbosity: {verbosity}")
     validate_state_delta_raw_value_budget(max_raw_value_bytes)
     validate_state_delta_namespace_raw_value_budgets(namespace_max_raw_value_bytes)
+    validate_state_delta_changed_path_budget(max_changed_paths)
+    validate_state_delta_namespace_changed_path_budgets(namespace_max_changed_paths)
     namespaces = sorted(set(before) | set(after))
     if verbosity == "hash_only":
         return {
@@ -452,6 +564,11 @@ def state_delta(
                 namespace,
                 max_raw_value_bytes,
                 namespace_max_raw_value_bytes,
+            ),
+            max_changed_paths=namespace_changed_path_budget(
+                namespace,
+                max_changed_paths,
+                namespace_max_changed_paths,
             ),
         )
         for namespace in namespaces
@@ -867,6 +984,8 @@ class HarnessRuntime:
             raise ValueError(f"Unsupported state_delta verbosity: {self.policy_config.state_delta_verbosity}")
         validate_state_delta_raw_value_budget(self.policy_config.state_delta_max_raw_value_bytes)
         validate_state_delta_namespace_raw_value_budgets(self.policy_config.state_delta_namespace_max_raw_value_bytes)
+        validate_state_delta_changed_path_budget(self.policy_config.state_delta_max_changed_paths)
+        validate_state_delta_namespace_changed_path_budgets(self.policy_config.state_delta_namespace_max_changed_paths)
         validate_action_arg_raw_value_budget(self.policy_config.action_arg_max_raw_value_bytes)
         validate_state_snapshot_raw_value_budget(self.policy_config.state_snapshot_max_raw_value_bytes)
         validate_state_snapshot_namespace_raw_value_budgets(
@@ -949,6 +1068,8 @@ class HarnessRuntime:
             verbosity=self.policy_config.state_delta_verbosity,
             max_raw_value_bytes=self.policy_config.state_delta_max_raw_value_bytes,
             namespace_max_raw_value_bytes=self.policy_config.state_delta_namespace_max_raw_value_bytes,
+            max_changed_paths=self.policy_config.state_delta_max_changed_paths,
+            namespace_max_changed_paths=self.policy_config.state_delta_namespace_max_changed_paths,
         )
 
     def run(self, env: MockEnvironment) -> HarnessResult:
@@ -1889,6 +2010,8 @@ def default_h3_ablation_configs(
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
     state_delta_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
+    state_delta_max_changed_paths: Optional[int] = None,
+    state_delta_namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
@@ -1899,6 +2022,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1909,6 +2034,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1919,6 +2046,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1929,6 +2058,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1940,6 +2071,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1950,6 +2083,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1960,6 +2095,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1970,6 +2107,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -1980,6 +2119,8 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
+            state_delta_max_changed_paths=state_delta_max_changed_paths,
+            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
             state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
             state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
@@ -2011,6 +2152,8 @@ def run_h3_ablation_benchmark(
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
     state_delta_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
+    state_delta_max_changed_paths: Optional[int] = None,
+    state_delta_namespace_max_changed_paths: Optional[Dict[str, Optional[int]]] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
@@ -2019,6 +2162,8 @@ def run_h3_ablation_benchmark(
         state_delta_verbosity=state_delta_verbosity,
         state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
         state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes,
+        state_delta_max_changed_paths=state_delta_max_changed_paths,
+        state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths,
         action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes,

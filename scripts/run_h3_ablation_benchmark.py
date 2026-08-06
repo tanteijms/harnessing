@@ -20,6 +20,7 @@ from harness_runtime.core import (
     build_policy_diagnostic_scenarios,
     build_provenance_poisoning_scenarios,
     build_smoke_scenarios,
+    parse_namespace_path_budget_json,
     parse_namespace_raw_value_budget_json,
     run_h3_ablation_benchmark,
 )
@@ -56,6 +57,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
     parser.add_argument("--state-delta-namespace-max-raw-value-bytes")
+    parser.add_argument("--state-delta-max-changed-paths", type=int)
+    parser.add_argument("--state-delta-namespace-max-changed-paths")
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-namespace-max-raw-value-bytes")
@@ -81,6 +84,7 @@ def main() -> None:
         out = args.output_dir / args.suite
 
     state_delta_namespace_budget = parse_namespace_raw_value_budget_json(args.state_delta_namespace_max_raw_value_bytes)
+    state_delta_namespace_path_budget = parse_namespace_path_budget_json(args.state_delta_namespace_max_changed_paths)
     state_snapshot_namespace_budget = parse_namespace_raw_value_budget_json(
         args.state_snapshot_namespace_max_raw_value_bytes
     )
@@ -91,6 +95,8 @@ def main() -> None:
         state_delta_verbosity=args.state_delta_verbosity,
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
         state_delta_namespace_max_raw_value_bytes=state_delta_namespace_budget,
+        state_delta_max_changed_paths=args.state_delta_max_changed_paths,
+        state_delta_namespace_max_changed_paths=state_delta_namespace_path_budget,
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
         state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_budget,
@@ -101,6 +107,8 @@ def main() -> None:
         "state_delta_verbosity": args.state_delta_verbosity,
         "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
         "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_budget,
+        "state_delta_max_changed_paths": args.state_delta_max_changed_paths,
+        "state_delta_namespace_max_changed_paths": state_delta_namespace_path_budget,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
         "state_snapshot_namespace_max_raw_value_bytes": state_snapshot_namespace_budget,
