@@ -72,6 +72,7 @@
 - configurable `state_delta` verbosity: `full` / `compact` / `hash_only`
 - path-level raw-value byte budget for `state_delta`
 - action-argument raw-value byte budget / hashing
+- final `state.json` snapshot raw-value byte budget / hashing
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -81,7 +82,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 66 tests
+Ran 69 tests
 OK
 ```
 
@@ -618,13 +619,90 @@ by_evidence_policy
 - v22 同时预算 `state_delta` 和 `action.args`，大对象 trace 降到 7.8KB。
 - 这说明 evidence policy 必须同时覆盖 state evidence 和 action evidence。
 
-当前边界：
+v22 后的边界：
 
 - `state.json` final snapshot 仍是完整状态，暂未预算化。
 - summary 里的高层字段仍按原样保存。
 - 下一轮可以做 state snapshot redaction / budgeted state artifact。
 
-## 8. backbone 接入方式
+## 8. v23: state snapshot budget
+
+v23 把 v22 留下的 `state.json` 边界补上：
+
+```text
+state_snapshot_max_raw_value_bytes = null | non-negative int
+```
+
+这不是改变 runtime state，而是改变 final artifact 的 evidence exposure：
+
+- runtime 执行、verifier、recovery 仍使用完整 `EpisodeState`。
+- summary 里的 `final_state_hash` 仍基于完整 state snapshot。
+- 只有落盘的 `state.json` 通过 `serialize_state_for_artifact(...)` 预算化。
+
+新增 CLI：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --state-delta-max-raw-value-bytes 128 \
+  --action-arg-max-raw-value-bytes 128 \
+  --state-snapshot-max-raw-value-bytes 128 \
+  ...
+
+python3 scripts/run_policy_diagnostic_benchmark.py \
+  --state-snapshot-max-raw-value-bytes 128 \
+  ...
+
+python3 scripts/run_h3_ablation_benchmark.py \
+  --state-snapshot-max-raw-value-bytes 128 \
+  ...
+```
+
+大对象 stress 结果：
+
+```text
+scenario = mcpmark_large_database_state_delta_budget_stress
+
+state_delta=full:max_raw=128;action_args:max_raw=128;state_snapshot:full
+trace_bytes = 7803
+state_bytes = 201290
+state_delta_bytes = 2544
+action_arg_bytes = 920
+
+state_delta=full:max_raw=128;action_args:max_raw=128;state_snapshot:max_raw=128
+trace_bytes = 7800
+state_bytes = 2262
+state_delta_bytes = 2544
+action_arg_bytes = 920
+state_snapshot_hash_nodes = 4
+state_snapshot_values_omitted_nodes = 4
+omitted_state_snapshot_value_bytes = 200056
+raw_state_snapshot_value_bytes = 271
+```
+
+常规验证：
+
+```text
+11-case external fixture H3 under state+action+snapshot budget = 1.0
+9-case policy diagnostics H3 under state+action+snapshot budget = 1.0
+H3 fixture ablation keeps previous component drops
+artifact validation = 121 scenario dirs
+errors = []
+unit tests = 69 tests OK
+```
+
+关键结论：
+
+- v21 预算 `state_delta`。
+- v22 预算 `action.args` 和 `action_signature`。
+- v23 预算 final `state.json` snapshot。
+- 现在 evidence policy 已经覆盖 state transition、action evidence、final snapshot 三个最大 artifact 面。
+
+当前边界：
+
+- observation text、tool return text、summary 高层文本仍按原样保存。
+- 下一步更该做 per-namespace evidence policy、top-k changed paths、把 metrics 写回 benchmark summary。
+
+## 9. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -641,7 +719,7 @@ by_evidence_policy
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 9. 明早 8 点的交接检查
+## 10. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -656,21 +734,21 @@ by_evidence_policy
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. `state.json` final snapshot 是否需要加入 redaction / hashing，否则大状态仍会留在状态 artifact。
+8. evidence-cost metrics 是否需要写入 benchmark summary / ablation summary，而不是只通过 `measure_trace_artifacts.py` 离线计算。
 
-## 10. 下一步实验建议
+## 11. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 做 `state.json` snapshot redaction / hashing，避免大最终状态撑大 artifact。
-7. 给大对象 state delta 加 per-namespace / top-k changed paths。
+6. 把 evidence-cost metrics 写入 benchmark summary / ablation summary。
+7. 给大对象 state delta 和 state snapshot 加 per-namespace / top-k changed paths。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 11. 当前仓库定位
+## 12. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

@@ -131,6 +131,7 @@ What exists now:
 - configurable state-delta verbosity: `full`, `compact`, and `hash_only`
 - path-level raw-value byte budget for `state_delta` evidence
 - action-argument raw-value byte budget with hash signatures
+- final `state.json` snapshot raw-value byte budget with hash evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -154,7 +155,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 66 tests
+Ran 69 tests
 OK
 ```
 
@@ -340,6 +341,18 @@ Backbone probe / benchmark:
   - large stress `state_delta=full;action_args=full`: trace_bytes = 706333, action_arg_bytes = 200260, state_delta_bytes = 301768
   - large stress `state_delta=full:max_raw=128;action_args=full`: trace_bytes = 407144, action_arg_bytes = 200260, state_delta_bytes = 2544
   - large stress `state_delta=full:max_raw=128;action_args:max_raw=128`: trace_bytes = 7801, action_arg_bytes = 920, state_delta_bytes = 2544, omitted_action_arg_value_bytes = 200056
+- latest state-snapshot budget validation:
+  - `HarnessPolicyConfig.state_snapshot_max_raw_value_bytes` supports non-negative int or null
+  - runner CLIs expose `--state-snapshot-max-raw-value-bytes`
+  - trace schema validates `policy_config.state_snapshot_max_raw_value_bytes`
+  - when enabled, artifact `state.json` large leaves are replaced by `value_hash`, `value_type`, `value_size_bytes`, and `raw_value_omitted`
+  - runtime behavior, verifier checks, and summary `final_state_hash` still use the full in-memory state
+  - regular 11-case fixture H3 under state+action+snapshot budget = 1.0
+  - 9-case policy diagnostics H3 under state+action+snapshot budget = 1.0
+  - H3 fixture ablation under state+action+snapshot budget matches v18/v21/v22 drops
+  - combined artifact validation across regular fixture, policy, large stress, and fixture ablation roots = 121 scenario artifact dirs, errors = 0
+  - large stress `state_snapshot:full`: trace_bytes = 7803, state_bytes = 201290, state_delta_bytes = 2544, action_arg_bytes = 920
+  - large stress `state_snapshot:max_raw=128`: trace_bytes = 7800, state_bytes = 2262, state_delta_bytes = 2544, action_arg_bytes = 920, omitted_state_snapshot_value_bytes = 200056
 
 Current read on that result:
 
@@ -362,6 +375,7 @@ Current read on that result:
 - postcondition / execute events can now use compact or hash-only deltas for large / sensitive runtime state
 - full state deltas can now auto-omit over-budget leaf values while preserving path, type, size, and hash evidence
 - trace action args can now auto-omit over-budget leaf values while preserving stable hash identity
+- final `state.json` snapshots can now auto-omit over-budget leaf values while preserving stable hash evidence
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
@@ -404,6 +418,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v20_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v21_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v22_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v23_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -427,7 +442,7 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add state snapshot budgeting / redaction for `state.json`, per-namespace verbosity, and top-k changed paths.
+5. Add per-namespace verbosity, top-k changed paths, and benchmark-summary evidence-cost tables.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
 8. Keep aligning with new harness / runtime papers.
@@ -456,6 +471,7 @@ python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fi
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity hash_only --output-dir artifacts/harness_fixture_benchmark_hash_only
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_full
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --action-arg-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_evidence
+python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --action-arg-max-raw-value-bytes 128 --state-snapshot-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_snapshot
 python3 scripts/measure_trace_artifacts.py artifacts/harness_fixture_benchmark artifacts/harness_fixture_benchmark_compact artifacts/harness_fixture_benchmark_hash_only
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker none --level all --output-dir artifacts/harness_policy_diagnostics

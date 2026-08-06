@@ -25,6 +25,11 @@ NUMERIC_METRIC_FIELDS = {
     "raw_state_value_nodes",
     "raw_values_omitted_nodes",
     "state_bytes",
+    "state_snapshot_hash_nodes",
+    "state_snapshot_values_omitted_nodes",
+    "omitted_state_snapshot_value_bytes",
+    "raw_state_snapshot_value_bytes",
+    "raw_state_snapshot_value_nodes",
     "state_delta_bytes",
     "state_delta_events",
     "summary_bytes",
@@ -113,12 +118,32 @@ def _update_action_arg_metrics(value: Any, metrics: Counter) -> None:
         metrics["raw_action_arg_value_bytes"] += json_size_bytes(value)
 
 
+def _update_state_snapshot_metrics(value: Any, metrics: Counter) -> None:
+    if isinstance(value, dict):
+        if value.get("raw_value_omitted") is True:
+            metrics["state_snapshot_values_omitted_nodes"] += 1
+            metrics["state_snapshot_hash_nodes"] += 1
+            value_size = value.get("value_size_bytes", 0)
+            if isinstance(value_size, int):
+                metrics["omitted_state_snapshot_value_bytes"] += value_size
+            return
+        for item in value.values():
+            _update_state_snapshot_metrics(item, metrics)
+    elif isinstance(value, list):
+        for item in value:
+            _update_state_snapshot_metrics(item, metrics)
+    else:
+        metrics["raw_state_snapshot_value_nodes"] += 1
+        metrics["raw_state_snapshot_value_bytes"] += json_size_bytes(value)
+
+
 def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     summary_path = path / "summary.json"
     trace_path = path / "trace.jsonl"
     state_path = path / "state.json"
     summary = _load_json(summary_path)
     events = _load_trace_jsonl(trace_path)
+    state_artifact = _load_json(state_path) if state_path.exists() else {}
     metrics: Counter = Counter()
     state_delta_bytes = 0
     action_arg_bytes = 0
@@ -137,6 +162,7 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
             metrics["action_arg_events"] += 1
             action_arg_bytes += json_size_bytes(action["args"])
             _update_action_arg_metrics(action["args"], metrics)
+    _update_state_snapshot_metrics(state_artifact, metrics)
 
     policy_config = summary.get("policy_config", {})
     verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
@@ -160,7 +186,17 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         if action_arg_max_raw_value_bytes is not None
         else "action_args:full"
     )
-    evidence_policy = f"state_delta={state_delta_policy};{action_arg_policy}"
+    state_snapshot_max_raw_value_bytes = (
+        policy_config.get("state_snapshot_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    state_snapshot_policy = (
+        f"state_snapshot:max_raw={state_snapshot_max_raw_value_bytes}"
+        if state_snapshot_max_raw_value_bytes is not None
+        else "state_snapshot:full"
+    )
+    evidence_policy = f"state_delta={state_delta_policy};{action_arg_policy};{state_snapshot_policy}"
     payload = {
         "path": str(path),
         "scenario": summary.get("scenario", path.name),
@@ -170,10 +206,17 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "state_delta_policy": state_delta_policy,
         "action_arg_max_raw_value_bytes": action_arg_max_raw_value_bytes,
         "action_arg_policy": action_arg_policy,
+        "state_snapshot_max_raw_value_bytes": state_snapshot_max_raw_value_bytes,
+        "state_snapshot_policy": state_snapshot_policy,
         "evidence_policy": evidence_policy,
         "trace_bytes": trace_path.stat().st_size,
         "summary_bytes": summary_path.stat().st_size,
         "state_bytes": state_path.stat().st_size if state_path.exists() else 0,
+        "state_snapshot_hash_nodes": metrics["state_snapshot_hash_nodes"],
+        "state_snapshot_values_omitted_nodes": metrics["state_snapshot_values_omitted_nodes"],
+        "omitted_state_snapshot_value_bytes": metrics["omitted_state_snapshot_value_bytes"],
+        "raw_state_snapshot_value_nodes": metrics["raw_state_snapshot_value_nodes"],
+        "raw_state_snapshot_value_bytes": metrics["raw_state_snapshot_value_bytes"],
         "event_count": len(events),
         "stage_counts": dict(sorted(stages.items())),
         "action_arg_events": metrics["action_arg_events"],

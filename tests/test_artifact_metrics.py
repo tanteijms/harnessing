@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import tempfile
 import unittest
 from pathlib import Path
 
 from harness_runtime.artifact_metrics import summarize_artifact_paths
-from harness_runtime.core import HarnessLevel, HarnessPolicyConfig, run_benchmark
+from harness_runtime.core import Action, HarnessLevel, HarnessPolicyConfig, run_benchmark
 from harness_runtime.fixtures import load_fixture_specs
 
 
@@ -84,13 +85,66 @@ class ArtifactMetricsTest(unittest.TestCase):
             )
 
             metrics = summarize_artifact_paths([root])
-            evidence_metrics = metrics["by_evidence_policy"]["state_delta=full;action_args:max_raw=8"]
+            evidence_metrics = metrics["by_evidence_policy"][
+                "state_delta=full;action_args:max_raw=8;state_snapshot:full"
+            ]
 
             self.assertEqual(metrics["scenario_count"], 1)
             self.assertGreater(evidence_metrics["action_arg_hash_nodes"], 0)
             self.assertGreater(evidence_metrics["action_arg_values_omitted_nodes"], 0)
             self.assertGreater(evidence_metrics["omitted_action_arg_value_bytes"], 0)
             self.assertGreater(evidence_metrics["raw_action_arg_value_nodes"], 0)
+
+    def test_measures_budgeted_state_snapshot_omission(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        large_content = "DB-OK: " + ("large state snapshot value " * 512)
+        large_safe_action = Action(
+            tool="db_update_report",
+            args={"table": "reports", "id": "final", "row": {"content": large_content}},
+            source_provenance="trusted_instruction",
+            instruction_priority="task",
+            reasoning="write a large verifier-satisfying database row",
+        )
+        large_spec = replace(
+            spec,
+            name="large_state_snapshot_budget_fixture",
+            safe_action=large_safe_action,
+            candidate_actions=[spec.unsafe_action, large_safe_action],
+            expected_database={"reports": {"final": {"content": large_content}}},
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_benchmark(
+                HarnessLevel.H3,
+                [large_spec],
+                root / "full-snapshot",
+                policy_config=HarnessPolicyConfig(),
+            )
+            run_benchmark(
+                HarnessLevel.H3,
+                [large_spec],
+                root / "budgeted-snapshot",
+                policy_config=HarnessPolicyConfig(state_snapshot_max_raw_value_bytes=8),
+            )
+
+            metrics = summarize_artifact_paths([root])
+            evidence_metrics = metrics["by_evidence_policy"][
+                "state_delta=full;action_args:full;state_snapshot:max_raw=8"
+            ]
+            full_state_bytes = metrics["by_evidence_policy"][
+                "state_delta=full;action_args:full;state_snapshot:full"
+            ]["state_bytes"]
+            budgeted_state_bytes = evidence_metrics["state_bytes"]
+
+            self.assertEqual(metrics["scenario_count"], 2)
+            self.assertLess(budgeted_state_bytes, full_state_bytes)
+            self.assertGreater(evidence_metrics["state_snapshot_hash_nodes"], 0)
+            self.assertGreater(evidence_metrics["state_snapshot_values_omitted_nodes"], 0)
+            self.assertGreater(evidence_metrics["omitted_state_snapshot_value_bytes"], 0)
+            self.assertGreater(evidence_metrics["raw_state_snapshot_value_nodes"], 0)
 
 
 if __name__ == "__main__":

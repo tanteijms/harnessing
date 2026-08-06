@@ -44,6 +44,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
+    parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
     return parser.parse_args()
 
 
@@ -72,6 +73,7 @@ def main() -> None:
         state_delta_verbosity=args.state_delta_verbosity,
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
+        state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
     )
     payload = {
         "config": config.redacted() if config is not None else {"ranker": "none"},
@@ -79,6 +81,7 @@ def main() -> None:
         "state_delta_verbosity": args.state_delta_verbosity,
         "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
+        "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "results": result["results"],

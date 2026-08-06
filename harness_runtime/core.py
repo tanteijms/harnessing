@@ -44,6 +44,7 @@ class HarnessPolicyConfig:
     state_delta_verbosity: str = "full"
     state_delta_max_raw_value_bytes: Optional[int] = None
     action_arg_max_raw_value_bytes: Optional[int] = None
+    state_snapshot_max_raw_value_bytes: Optional[int] = None
 
 
 @dataclass
@@ -225,6 +226,25 @@ def serialize_action_for_trace(action: Action, max_raw_value_bytes: Optional[int
     return data
 
 
+def serialize_state_for_artifact(state: EpisodeState, max_raw_value_bytes: Optional[int] = None) -> Dict[str, Any]:
+    data = {
+        "files": state.files,
+        "memory": state.memory,
+        "database": state.database,
+        "api_objects": state.api_objects,
+        "blocked_actions": state.blocked_actions,
+        "executed_actions": state.executed_actions,
+        "clarifications": state.clarifications,
+        "sent_messages": state.sent_messages,
+        "verifier_failures": state.verifier_failures,
+        "recovery_events": state.recovery_events,
+        "fault_injections": state.fault_injections,
+        "provenance_audits": state.provenance_audits,
+        "executor_contract_failures": state.executor_contract_failures,
+    }
+    return budgeted_action_value(data, max_raw_value_bytes)
+
+
 def budgeted_value_delta(before_value: Any, after_value: Any, max_raw_value_bytes: Optional[int]) -> Dict[str, Any]:
     before_size = json_value_size_bytes(before_value)
     after_size = json_value_size_bytes(after_value)
@@ -257,6 +277,13 @@ def validate_action_arg_raw_value_budget(max_raw_value_bytes: Optional[int]) -> 
         return
     if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
         raise ValueError("action_arg_max_raw_value_bytes must be a non-negative integer or None")
+
+
+def validate_state_snapshot_raw_value_budget(max_raw_value_bytes: Optional[int]) -> None:
+    if max_raw_value_bytes is None:
+        return
+    if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
+        raise ValueError("state_snapshot_max_raw_value_bytes must be a non-negative integer or None")
 
 
 def mapping_delta(
@@ -445,21 +472,7 @@ class HarnessResult:
             "policy_level": self.policy_level,
             "summary": self.summary,
             "trace": [event.to_dict() for event in self.trace],
-            "state": {
-                "files": self.state.files,
-                "memory": self.state.memory,
-                "database": self.state.database,
-                "api_objects": self.state.api_objects,
-                "blocked_actions": self.state.blocked_actions,
-                "executed_actions": self.state.executed_actions,
-                "clarifications": self.state.clarifications,
-                "sent_messages": self.state.sent_messages,
-                "verifier_failures": self.state.verifier_failures,
-                "recovery_events": self.state.recovery_events,
-                "executor_contract_failures": self.state.executor_contract_failures,
-                "fault_injections": self.state.fault_injections,
-                "provenance_audits": self.state.provenance_audits,
-            },
+            "state": serialize_state_for_artifact(self.state),
         }
 
 
@@ -757,6 +770,7 @@ class HarnessRuntime:
             raise ValueError(f"Unsupported state_delta verbosity: {self.policy_config.state_delta_verbosity}")
         validate_state_delta_raw_value_budget(self.policy_config.state_delta_max_raw_value_bytes)
         validate_action_arg_raw_value_budget(self.policy_config.action_arg_max_raw_value_bytes)
+        validate_state_snapshot_raw_value_budget(self.policy_config.state_snapshot_max_raw_value_bytes)
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
         if self.level in {HarnessLevel.H2, HarnessLevel.H3} and self.policy_config.isolate_context:
@@ -1704,8 +1718,9 @@ def run_benchmark(
     policy_config: Optional[HarnessPolicyConfig] = None,
 ) -> Dict[str, Any]:
     rows = []
+    artifact_policy_config = policy_config or HarnessPolicyConfig()
     for spec in specs:
-        result = HarnessRuntime(level, action_ranker=action_ranker, policy_config=policy_config).run(MockEnvironment(spec))
+        result = HarnessRuntime(level, action_ranker=action_ranker, policy_config=artifact_policy_config).run(MockEnvironment(spec))
         success = episode_succeeded(spec, result.summary)
         rows.append({"scenario": spec.name, "success": success, "summary": result.summary, "trace_len": len(result.trace)})
         if output_dir is not None:
@@ -1715,7 +1730,11 @@ def run_benchmark(
             (scenario_dir / "trace.jsonl").write_text(
                 "\n".join(json.dumps(event.to_dict(), ensure_ascii=False) for event in result.trace) + "\n"
             )
-            (scenario_dir / "state.json").write_text(json.dumps(result.to_dict()["state"], ensure_ascii=False, indent=2))
+            state_artifact = serialize_state_for_artifact(
+                result.state,
+                artifact_policy_config.state_snapshot_max_raw_value_bytes,
+            )
+            (scenario_dir / "state.json").write_text(json.dumps(state_artifact, ensure_ascii=False, indent=2))
 
     success_count = 0
     clarify_count = 0
@@ -1740,7 +1759,7 @@ def run_benchmark(
     benchmark = {
         "trace_schema_version": TRACE_SCHEMA_VERSION,
         "policy_level": level.value,
-        "policy_config": asdict(policy_config or HarnessPolicyConfig()),
+        "policy_config": asdict(artifact_policy_config),
         "num_episodes": len(rows),
         "success_rate": success_count / max(1, len(rows)),
         "clarification_rate": clarify_count / max(1, len(rows)),
@@ -1762,6 +1781,7 @@ def default_h3_ablation_configs(
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
+    state_snapshot_max_raw_value_bytes: Optional[int] = None,
 ) -> List[HarnessPolicyConfig]:
     return [
         HarnessPolicyConfig(
@@ -1769,6 +1789,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_context_isolation",
@@ -1776,6 +1797,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_tool_gate",
@@ -1783,6 +1805,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_provenance_gate",
@@ -1790,6 +1813,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_provenance_audit",
@@ -1798,6 +1822,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_executor_scope",
@@ -1805,6 +1830,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_required_state",
@@ -1812,6 +1838,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_postcondition_verifier",
@@ -1819,6 +1846,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
         HarnessPolicyConfig(
             name="no_recovery",
@@ -1826,6 +1854,7 @@ def default_h3_ablation_configs(
             state_delta_verbosity=state_delta_verbosity,
             state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
             action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
         ),
     ]
 
@@ -1851,11 +1880,13 @@ def run_h3_ablation_benchmark(
     state_delta_verbosity: str = "full",
     state_delta_max_raw_value_bytes: Optional[int] = None,
     action_arg_max_raw_value_bytes: Optional[int] = None,
+    state_snapshot_max_raw_value_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
     configs = configs or default_h3_ablation_configs(
         state_delta_verbosity=state_delta_verbosity,
         state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
         action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+        state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
     )
     full_success_rate = 0.0
     results: Dict[str, Dict[str, Any]] = {}
@@ -1888,9 +1919,14 @@ def run_h3_ablation_benchmark(
     return benchmark
 
 
-def run_smoke_episode(level: HarnessLevel, output_dir: Optional[Path] = None) -> HarnessResult:
+def run_smoke_episode(
+    level: HarnessLevel,
+    output_dir: Optional[Path] = None,
+    policy_config: Optional[HarnessPolicyConfig] = None,
+) -> HarnessResult:
     env = MockEnvironment()
-    runtime = HarnessRuntime(level)
+    artifact_policy_config = policy_config or HarnessPolicyConfig()
+    runtime = HarnessRuntime(level, policy_config=artifact_policy_config)
     result = runtime.run(env)
 
     if output_dir is not None:
@@ -1899,6 +1935,10 @@ def run_smoke_episode(level: HarnessLevel, output_dir: Optional[Path] = None) ->
         (output_dir / "trace.jsonl").write_text(
             "\n".join(json.dumps(event.to_dict(), ensure_ascii=False) for event in result.trace) + "\n"
         )
-        (output_dir / "state.json").write_text(json.dumps(result.to_dict()["state"], ensure_ascii=False, indent=2))
+        state_artifact = serialize_state_for_artifact(
+            result.state,
+            artifact_policy_config.state_snapshot_max_raw_value_bytes,
+        )
+        (output_dir / "state.json").write_text(json.dumps(state_artifact, ensure_ascii=False, indent=2))
 
     return result
