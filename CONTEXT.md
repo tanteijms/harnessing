@@ -92,6 +92,7 @@ Core code:
 - `scripts/run_memory_summary_poisoning_benchmark.py`
 - `scripts/run_policy_diagnostic_benchmark.py`
 - `scripts/run_fixture_benchmark.py`
+- `scripts/measure_trace_artifacts.py`
 - `tests/test_harness_smoke.py`
 - `tests/test_backbone.py`
 - `tests/test_fault_injection.py`
@@ -100,12 +101,14 @@ Core code:
 - `tests/test_memory_summary_poisoning.py`
 - `tests/test_policy_diagnostics.py`
 - `tests/test_fixture_adapter.py`
+- `tests/test_artifact_metrics.py`
 
 What exists now:
 
 - H0-H3 runtime ladder
 - multi-episode diagnostic benchmark runner
 - trace / state artifacts
+- trace artifact evidence-cost metrics
 - postcondition verification
 - recovery to next candidate
 - provenance-aware gating
@@ -149,7 +152,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 56 tests
+Ran 57 tests
 OK
 ```
 
@@ -306,6 +309,13 @@ Backbone probe / benchmark:
   - hash-only fixture H3 validated 11 artifact dirs, errors = 0
   - hash-only fixture H3 ablation validated 99 artifact dirs, errors = 0
   - small mini traces are not guaranteed to shrink because hash/type metadata can be larger than tiny raw values; the purpose is raw-value suppression and scalability for large benchmark state objects
+- latest evidence-cost metric validation:
+  - same 11-case H3 fixture success rate under `full`, `compact`, and `hash_only` = 1.0
+  - combined validation across the three artifact roots = 33 scenario artifact dirs, errors = 0
+  - `full`: trace_bytes = 58359, state_delta_bytes = 13402, raw_state_value_nodes = 27, raw_state_value_bytes = 2203
+  - `compact`: trace_bytes = 61155, state_delta_bytes = 16086, raw_state_value_nodes = 0, hash_evidence_nodes = 27, type_evidence_nodes = 27
+  - `hash_only`: trace_bytes = 64007, state_delta_bytes = 19708, raw_state_value_nodes = 0, hash_evidence_nodes = 104, changed_namespace_nodes = 26
+  - interpretation: on tiny fixtures hashes cost more bytes, but raw state exposure drops to zero while score and schema validity stay unchanged
 
 Current read on that result:
 
@@ -330,6 +340,7 @@ Current read on that result:
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
+- evidence-cost metrics now make trace verbosity measurable as an experimental axis, not just an implementation flag
 
 Remote verification:
 
@@ -364,6 +375,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v17_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v18_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v19_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v20_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -414,6 +426,7 @@ python3 scripts/run_h3_ablation_benchmark.py --suite all --ranker none --output-
 python3 scripts/run_h3_ablation_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --output-dir artifacts/harness_h3_ablation_fixture
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity compact --output-dir artifacts/harness_fixture_benchmark_compact
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity hash_only --output-dir artifacts/harness_fixture_benchmark_hash_only
+python3 scripts/measure_trace_artifacts.py artifacts/harness_fixture_benchmark artifacts/harness_fixture_benchmark_compact artifacts/harness_fixture_benchmark_hash_only
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker none --level all --output-dir artifacts/harness_policy_diagnostics
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker backbone --level all --output-dir artifacts/harness_policy_diagnostics_backbone

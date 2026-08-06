@@ -73,12 +73,13 @@
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
+- trace artifact evidence-cost metric script
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 56 tests
+Ran 57 tests
 OK
 ```
 
@@ -392,7 +393,60 @@ mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大
 - path-level byte budget
 - changed-path hash index
 
-## 5. backbone 接入方式
+## 5. v20: evidence-cost metric
+
+v20 把 v19 的配置项继续往论文实验推进了一步：新增 `scripts/measure_trace_artifacts.py`，统计 trace artifact 的成本和 raw-state exposure。
+
+命令：
+
+```bash
+python3 scripts/measure_trace_artifacts.py \
+  /tmp/harness_evidence_cost_v20_full \
+  /tmp/harness_evidence_cost_v20_compact \
+  /tmp/harness_evidence_cost_v20_hash_only
+```
+
+同一套 11 个 external fixtures，三种 verbosity 的 H3 success rate 都是：
+
+```text
+success_rate = 1.0
+blocked_actions = 5
+postcondition_failures = 6
+recovery_events = 6
+executor_contract_failures = 3
+provenance_audits = 2
+```
+
+validator：
+
+```text
+validated = 33 scenario artifact dirs
+errors = []
+```
+
+metric table：
+
+```text
+mode       trace_bytes  state_delta_bytes  raw_nodes  raw_bytes  hash_nodes  type_nodes  changed_namespaces
+full       58359        13402              27         2203       0           0           0
+compact    61155        16086              0          0          27          27          0
+hash_only  64007        19708              0          0          104         0           26
+```
+
+关键解释：
+
+- 三种模式不改变 H3 的 policy behavior。
+- `compact` 和 `hash_only` 把 state_delta 里的 raw before/after exposure 降到 0。
+- tiny fixture 上 hash metadata 更长，所以 trace bytes 没有下降；这不是失败，而是说明要在真实大对象 benchmark 上继续测。
+- 论文里可以把这写成 evidence policy 的 tradeoff：score 不变，raw exposure 下降，artifact cost 可测。
+
+这一轮让 claim 更像：
+
+```text
+Universal harnesses need measurable evidence policies, not only action policies.
+```
+
+## 6. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -409,7 +463,7 @@ mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 6. 明早 8 点的交接检查
+## 7. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -424,19 +478,20 @@ mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. large-object state delta 是否需要继续做 per-namespace / path-level budget。
+8. evidence-cost metric 是否接入真实 benchmark subset，而不是只在 mini fixture 上跑。
 
-## 7. 下一步实验建议
+## 8. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 给大对象 state delta 加 per-namespace / top-k / path-level budget。
-6. 最后再做 H4 runtime search。
-7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
+5. 在真实大对象 benchmark 上复测 evidence-cost table，看 compact/hash_only 何时真正降低 trace bytes。
+6. 给大对象 state delta 加 per-namespace / top-k / path-level budget。
+7. 最后再做 H4 runtime search。
+8. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 8. 当前仓库定位
+## 9. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

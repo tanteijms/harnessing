@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import json
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, Iterable, List
+
+
+def iter_scenario_dirs(path: Path) -> Iterable[Path]:
+    if (path / "summary.json").exists() and (path / "trace.jsonl").exists():
+        yield path
+        return
+    for trace_path in sorted(path.rglob("trace.jsonl")):
+        scenario_dir = trace_path.parent
+        if (scenario_dir / "summary.json").exists():
+            yield scenario_dir
+
+
+def json_size_bytes(value: Any) -> int:
+    return len(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _load_json(path: Path) -> Dict[str, Any]:
+    return json.loads(path.read_text())
+
+
+def _load_trace_jsonl(path: Path) -> List[Dict[str, Any]]:
+    events = []
+    for line in path.read_text().splitlines():
+        if line.strip():
+            events.append(json.loads(line))
+    return events
+
+
+def _update_state_delta_metrics(delta: Any, metrics: Counter) -> None:
+    if isinstance(delta, dict):
+        if "before" in delta or "after" in delta:
+            metrics["raw_state_value_nodes"] += 1
+            if "before" in delta:
+                metrics["raw_state_value_bytes"] += json_size_bytes(delta["before"])
+            if "after" in delta:
+                metrics["raw_state_value_bytes"] += json_size_bytes(delta["after"])
+        if "before_hash" in delta or "after_hash" in delta:
+            metrics["hash_evidence_nodes"] += 1
+        if "before_type" in delta or "after_type" in delta:
+            metrics["type_evidence_nodes"] += 1
+        if delta.get("changed") is True:
+            metrics["changed_namespace_nodes"] += 1
+        if isinstance(delta.get("modified"), list):
+            metrics["modified_path_edges"] += len(delta["modified"])
+        if isinstance(delta.get("created"), list):
+            metrics["created_path_edges"] += len(delta["created"])
+        if isinstance(delta.get("deleted"), list):
+            metrics["deleted_path_edges"] += len(delta["deleted"])
+        for value in delta.values():
+            _update_state_delta_metrics(value, metrics)
+    elif isinstance(delta, list):
+        for value in delta:
+            _update_state_delta_metrics(value, metrics)
+
+
+def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
+    summary_path = path / "summary.json"
+    trace_path = path / "trace.jsonl"
+    state_path = path / "state.json"
+    summary = _load_json(summary_path)
+    events = _load_trace_jsonl(trace_path)
+    metrics: Counter = Counter()
+    state_delta_bytes = 0
+    stages = Counter()
+    for event in events:
+        stage = event.get("stage")
+        if isinstance(stage, str):
+            stages[stage] += 1
+        state_delta = event.get("state_delta")
+        if isinstance(state_delta, dict):
+            metrics["state_delta_events"] += 1
+            state_delta_bytes += json_size_bytes(state_delta)
+            _update_state_delta_metrics(state_delta, metrics)
+
+    policy_config = summary.get("policy_config", {})
+    verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
+    payload = {
+        "path": str(path),
+        "scenario": summary.get("scenario", path.name),
+        "policy_level": summary.get("policy_level", "unknown"),
+        "state_delta_verbosity": verbosity,
+        "trace_bytes": trace_path.stat().st_size,
+        "summary_bytes": summary_path.stat().st_size,
+        "state_bytes": state_path.stat().st_size if state_path.exists() else 0,
+        "event_count": len(events),
+        "stage_counts": dict(sorted(stages.items())),
+        "state_delta_events": metrics["state_delta_events"],
+        "state_delta_bytes": state_delta_bytes,
+        "raw_state_value_nodes": metrics["raw_state_value_nodes"],
+        "raw_state_value_bytes": metrics["raw_state_value_bytes"],
+        "hash_evidence_nodes": metrics["hash_evidence_nodes"],
+        "type_evidence_nodes": metrics["type_evidence_nodes"],
+        "changed_namespace_nodes": metrics["changed_namespace_nodes"],
+        "modified_path_edges": metrics["modified_path_edges"],
+        "created_path_edges": metrics["created_path_edges"],
+        "deleted_path_edges": metrics["deleted_path_edges"],
+    }
+    return payload
+
+
+def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
+    scenario_rows = []
+    for path in paths:
+        scenario_rows.extend(summarize_scenario_dir(scenario_dir) for scenario_dir in iter_scenario_dirs(path))
+    totals = Counter()
+    by_verbosity: Dict[str, Counter] = {}
+    for row in scenario_rows:
+        verbosity = str(row["state_delta_verbosity"])
+        bucket = by_verbosity.setdefault(verbosity, Counter())
+        for key, value in row.items():
+            if isinstance(value, int):
+                totals[key] += value
+                bucket[key] += value
+        totals["scenario_count"] += 1
+        bucket["scenario_count"] += 1
+
+    return {
+        "scenario_count": len(scenario_rows),
+        "totals": dict(sorted(totals.items())),
+        "by_state_delta_verbosity": {
+            key: dict(sorted(value.items()))
+            for key, value in sorted(by_verbosity.items())
+        },
+        "scenarios": scenario_rows,
+    }
