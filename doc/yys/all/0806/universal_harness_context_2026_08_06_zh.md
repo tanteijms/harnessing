@@ -103,6 +103,7 @@ v21-v27 这一段主要把 evidence policy 做实：
 - v25：per-namespace state evidence budgets。
 - v26：state-delta path-count / top-k changed-path budget。
 - v27：observation / tool-return / summary text evidence budgets。
+- v28：`readable_full` / `bounded_readable` / `compact_private` evidence profiles。
 
 ## 6. 最新 v27 结果
 
@@ -187,7 +188,7 @@ long_budget:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 88 tests
+Ran 92 tests
 OK
 ```
 
@@ -216,7 +217,6 @@ errors = []
 
 还没完成的关键点：
 
-- evidence profile preset：例如 `compact_private`，统一打开 v21-v27 的预算策略。
 - path selector policy：例如只保留某些 state path 的 raw value。
 - real benchmark subset：现在还是 AgentCanary / ATBench / MCPMark-style mini projection。
 - blind vs backbone-assisted H3 ablation：backbone ranker 会提前吃掉部分 control-plane 信号，需要分开评估。
@@ -226,12 +226,12 @@ errors = []
 
 短期最值得做：
 
-1. 加 `--evidence-profile compact_private`，组合 state delta、state snapshot、action args、text budgets。
-2. 做一个真实 benchmark subset，不再只用 mini projection。
+1. 用 `bounded_readable` 接第一个真实 benchmark subset。
+2. 保留 `readable_full` / `compact_private` 做 profile ablation。
 3. 跑 blind / backbone-assisted 两组 H3 ablation，避免 backbone 把 harness 效果遮掉。
-4. 开始 H4：把 harness policy 当搜索变量，优化 success、artifact cost、raw exposure。
+4. 开始 H4：把 harness policy 和 evidence profile 一起当搜索变量，优化 success、artifact cost、raw exposure。
 
-这条线已经能设计出来，而且目前不是只有概念：已有 runtime、fixture、validator、metrics、ablation 和 v21-v27 的 evidence-policy 原型。下一步的重点是把实验从 toy/projection 推到真实 benchmark subset，并把 evidence profile / H4 policy search 做成论文里的方法模块。
+这条线已经能设计出来，而且目前不是只有概念：已有 runtime、fixture、validator、metrics、ablation、v21-v27 的 evidence-policy 原型，以及 v28 的 evidence profile。下一步的重点是把实验从 toy/projection 推到真实 benchmark subset，并把 H4 policy search 做成论文里的方法模块。
 
 ## 10. 安全备注
 

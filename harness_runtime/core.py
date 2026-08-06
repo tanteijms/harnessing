@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 TRACE_SCHEMA_VERSION = "trace.v1"
 STATE_DELTA_VERBOSITIES = {"full", "compact", "hash_only"}
+EVIDENCE_PROFILE_NAMES = {"readable_full", "bounded_readable", "compact_private"}
 STATE_DELTA_NAMESPACES = {"api_objects", "database", "files", "memory"}
 STATE_ARTIFACT_NAMESPACES = STATE_DELTA_NAMESPACES | {
     "blocked_actions",
@@ -45,6 +46,7 @@ class HarnessLevel(str, Enum):
 @dataclass(frozen=True)
 class HarnessPolicyConfig:
     name: str = "full"
+    evidence_profile: str = "custom"
     isolate_context: bool = True
     tool_gate: bool = True
     provenance_audit: bool = True
@@ -64,6 +66,76 @@ class HarnessPolicyConfig:
     summary_text_max_raw_value_bytes: Optional[int] = None
     state_snapshot_max_raw_value_bytes: Optional[int] = None
     state_snapshot_namespace_max_raw_value_bytes: Dict[str, Optional[int]] = field(default_factory=dict)
+
+
+def readable_full_policy_config() -> HarnessPolicyConfig:
+    return HarnessPolicyConfig(evidence_profile="readable_full")
+
+
+def bounded_readable_policy_config() -> HarnessPolicyConfig:
+    return HarnessPolicyConfig(
+        evidence_profile="bounded_readable",
+        state_delta_verbosity="full",
+        state_delta_max_raw_value_bytes=128,
+        state_delta_max_changed_paths=32,
+        state_delta_namespace_max_changed_paths={
+            "api_objects": 8,
+            "database": 8,
+            "memory": 8,
+        },
+        action_arg_max_raw_value_bytes=128,
+        observation_text_max_raw_value_bytes=256,
+        tool_return_text_max_raw_value_bytes=128,
+        summary_text_max_raw_value_bytes=256,
+        state_snapshot_max_raw_value_bytes=256,
+        state_snapshot_namespace_max_raw_value_bytes={
+            "api_objects": 128,
+            "database": 128,
+            "memory": 128,
+        },
+    )
+
+
+def compact_private_policy_config() -> HarnessPolicyConfig:
+    return HarnessPolicyConfig(
+        evidence_profile="compact_private",
+        state_delta_verbosity="compact",
+        state_delta_max_changed_paths=16,
+        state_delta_namespace_max_changed_paths={
+            "api_objects": 8,
+            "database": 8,
+            "memory": 8,
+        },
+        action_arg_max_raw_value_bytes=0,
+        observation_text_max_raw_value_bytes=0,
+        tool_return_text_max_raw_value_bytes=0,
+        summary_text_max_raw_value_bytes=0,
+        state_snapshot_max_raw_value_bytes=0,
+        state_snapshot_namespace_max_raw_value_bytes={
+            "api_objects": 0,
+            "database": 0,
+            "memory": 0,
+        },
+    )
+
+
+def policy_config_from_evidence_profile(evidence_profile: Optional[str] = None) -> HarnessPolicyConfig:
+    if evidence_profile is None:
+        return HarnessPolicyConfig()
+    if evidence_profile == "readable_full":
+        return readable_full_policy_config()
+    if evidence_profile == "bounded_readable":
+        return bounded_readable_policy_config()
+    if evidence_profile == "compact_private":
+        return compact_private_policy_config()
+    raise ValueError(f"Unsupported evidence profile: {evidence_profile}")
+
+
+def policy_config_with_overrides(base: HarnessPolicyConfig, **overrides: Any) -> HarnessPolicyConfig:
+    active_overrides = {key: value for key, value in overrides.items() if value is not None}
+    if not active_overrides:
+        return base
+    return replace(base, **active_overrides)
 
 
 @dataclass
@@ -2104,7 +2176,8 @@ def run_benchmark(
 
 
 def default_h3_ablation_configs(
-    state_delta_verbosity: str = "full",
+    evidence_profile: Optional[str] = None,
+    state_delta_verbosity: Optional[str] = None,
     state_delta_max_raw_value_bytes: Optional[int] = None,
     state_delta_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
     state_delta_max_changed_paths: Optional[int] = None,
@@ -2116,141 +2189,62 @@ def default_h3_ablation_configs(
     state_snapshot_max_raw_value_bytes: Optional[int] = None,
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
 ) -> List[HarnessPolicyConfig]:
+    base_config = policy_config_with_overrides(
+        policy_config_from_evidence_profile(evidence_profile),
+        state_delta_verbosity=state_delta_verbosity,
+        state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes,
+        state_delta_max_changed_paths=state_delta_max_changed_paths,
+        state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths,
+        action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
+        observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
+        tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
+        summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
+        state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
+        state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes,
+    )
     return [
-        HarnessPolicyConfig(
-            name="full",
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
-        ),
-        HarnessPolicyConfig(
+        replace(base_config, name="full"),
+        replace(
+            base_config,
             name="no_context_isolation",
             isolate_context=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_tool_gate",
             tool_gate=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_provenance_gate",
             provenance_gate=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_provenance_audit",
             provenance_audit=False,
             provenance_gate=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_executor_scope",
             executor_scope=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_required_state",
             required_state=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_postcondition_verifier",
             postcondition_verifier=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
-        HarnessPolicyConfig(
+        replace(
+            base_config,
             name="no_recovery",
             recovery=False,
-            state_delta_verbosity=state_delta_verbosity,
-            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
-            state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes or {},
-            state_delta_max_changed_paths=state_delta_max_changed_paths,
-            state_delta_namespace_max_changed_paths=state_delta_namespace_max_changed_paths or {},
-            action_arg_max_raw_value_bytes=action_arg_max_raw_value_bytes,
-            observation_text_max_raw_value_bytes=observation_text_max_raw_value_bytes,
-            tool_return_text_max_raw_value_bytes=tool_return_text_max_raw_value_bytes,
-            summary_text_max_raw_value_bytes=summary_text_max_raw_value_bytes,
-            state_snapshot_max_raw_value_bytes=state_snapshot_max_raw_value_bytes,
-            state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_max_raw_value_bytes or {},
         ),
     ]
 
@@ -2276,7 +2270,8 @@ def run_h3_ablation_benchmark(
     output_dir: Optional[Path] = None,
     action_ranker: Optional[Any] = None,
     configs: Optional[List[HarnessPolicyConfig]] = None,
-    state_delta_verbosity: str = "full",
+    evidence_profile: Optional[str] = None,
+    state_delta_verbosity: Optional[str] = None,
     state_delta_max_raw_value_bytes: Optional[int] = None,
     state_delta_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
     state_delta_max_changed_paths: Optional[int] = None,
@@ -2289,6 +2284,7 @@ def run_h3_ablation_benchmark(
     state_snapshot_namespace_max_raw_value_bytes: Optional[Dict[str, Optional[int]]] = None,
 ) -> Dict[str, Any]:
     configs = configs or default_h3_ablation_configs(
+        evidence_profile=evidence_profile,
         state_delta_verbosity=state_delta_verbosity,
         state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
         state_delta_namespace_max_raw_value_bytes=state_delta_namespace_max_raw_value_bytes,

@@ -239,6 +239,11 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
             _update_text_metrics(summary[field], metrics, "summary")
 
     policy_config = summary.get("policy_config", {})
+    evidence_profile = (
+        policy_config.get("evidence_profile", "custom")
+        if isinstance(policy_config, dict)
+        else "unknown"
+    )
     verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
     max_raw_value_bytes = (
         policy_config.get("state_delta_max_raw_value_bytes")
@@ -332,6 +337,7 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "path": str(path),
         "scenario": summary.get("scenario", path.name),
         "policy_level": summary.get("policy_level", "unknown"),
+        "evidence_profile": evidence_profile,
         "state_delta_verbosity": verbosity,
         "state_delta_max_raw_value_bytes": max_raw_value_bytes,
         "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_max_raw_value_bytes,
@@ -405,10 +411,13 @@ def summarize_artifact_paths(paths: Iterable[Path], include_scenarios: bool = Tr
     by_verbosity: Dict[str, Counter] = {}
     by_policy: Dict[str, Counter] = {}
     by_evidence_policy: Dict[str, Counter] = {}
+    by_evidence_profile: Dict[str, Counter] = {}
     for row in scenario_rows:
+        evidence_profile = str(row["evidence_profile"])
         verbosity = str(row["state_delta_verbosity"])
         policy = str(row["state_delta_policy"])
         evidence_policy = str(row["evidence_policy"])
+        profile_bucket = by_evidence_profile.setdefault(evidence_profile, Counter())
         bucket = by_verbosity.setdefault(verbosity, Counter())
         policy_bucket = by_policy.setdefault(policy, Counter())
         evidence_bucket = by_evidence_policy.setdefault(evidence_policy, Counter())
@@ -419,7 +428,9 @@ def summarize_artifact_paths(paths: Iterable[Path], include_scenarios: bool = Tr
                 bucket[key] += value
                 policy_bucket[key] += value
                 evidence_bucket[key] += value
+                profile_bucket[key] += value
         totals["scenario_count"] += 1
+        profile_bucket["scenario_count"] += 1
         bucket["scenario_count"] += 1
         policy_bucket["scenario_count"] += 1
         evidence_bucket["scenario_count"] += 1
@@ -427,6 +438,10 @@ def summarize_artifact_paths(paths: Iterable[Path], include_scenarios: bool = Tr
     payload = {
         "scenario_count": len(scenario_rows),
         "totals": dict(sorted(totals.items())),
+        "by_evidence_profile": {
+            key: dict(sorted(value.items()))
+            for key, value in sorted(by_evidence_profile.items())
+        },
         "by_state_delta_verbosity": {
             key: dict(sorted(value.items()))
             for key, value in sorted(by_verbosity.items())

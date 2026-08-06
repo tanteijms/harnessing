@@ -95,6 +95,12 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
+    def test_rejects_malformed_summary_evidence_profile(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["evidence_profile"] = "compact-privacy"
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
     def test_rejects_malformed_summary_state_delta_verbosity(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
         result["summary"]["policy_config"]["state_delta_verbosity"] = "verbose"

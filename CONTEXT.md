@@ -135,6 +135,7 @@ What exists now:
 - action-argument raw-value byte budget with hash signatures
 - observation / tool-return / summary text raw-value byte budgets with hash evidence
 - final `state.json` snapshot raw-value byte budget with hash evidence
+- evidence-profile presets: `readable_full`, `bounded_readable`, `compact_private`
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -158,7 +159,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 88 tests
+Ran 92 tests
 OK
 ```
 
@@ -415,6 +416,21 @@ Backbone probe / benchmark:
     - raw: success_rate = 1.0, trace_bytes = 117859, summary_bytes = 39616, raw_trace_text_value_bytes = 12331, raw_summary_text_value_bytes = 33833
     - budgeted: success_rate = 1.0, trace_bytes = 105687, summary_bytes = 6150, omitted_trace_text_value_bytes = 12331, omitted_summary_text_value_bytes = 33824, raw_trace_text_value_bytes = 0, raw_summary_text_value_bytes = 9
   - long raw + budgeted artifact validation = 2 scenario dirs, errors = 0
+- latest evidence-profile preset validation:
+  - new profiles: `readable_full`, `bounded_readable`, `compact_private`
+  - runner CLIs expose `--evidence-profile`
+  - explicit budget knobs still override the selected base profile
+  - artifact metrics now include `by_evidence_profile`
+  - 11-case fixture H3 success remains 1.0 under all three profiles
+  - 11-case compact profile raw exposure: raw action args = 0, raw state snapshot = 0, raw state delta = 0, raw trace text = 0, raw summary text = 0
+  - long-text stress:
+    - readable_full: trace_bytes = 117863, summary_bytes = 39657, state_bytes = 34427, raw_action_arg_value_bytes = 33865, raw_summary_text_value_bytes = 33833
+    - bounded_readable: trace_bytes = 5240, summary_bytes = 6334, state_bytes = 1071, raw_action_arg_value_bytes = 37, raw_summary_text_value_bytes = 9
+    - compact_private: trace_bytes = 5525, summary_bytes = 6489, state_bytes = 2368, raw action/state/text exposure = 0
+  - compact H3 fixture ablation keeps previous component drops
+  - compact fixture + policy validation = 20 scenario dirs, errors = 0
+  - compact ablation + bounded fixture + readable fixture validation = 121 scenario dirs, errors = 0
+  - long readable + bounded + compact validation = 3 scenario dirs, errors = 0
 
 Current read on that result:
 
@@ -441,6 +457,7 @@ Current read on that result:
 - state-delta and snapshot evidence budgets can now be overridden per namespace, so e.g. database can be hashed while files remain readable
 - state-delta details can now cap changed path fan-out while preserving subtree hash/type/size evidence
 - observation, tool-return, and summary text can now be hashed/omitted while preserving text size/hash evidence
+- evidence policies can now be named and disclosed as profiles instead of reconstructed from many individual knobs
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
@@ -489,6 +506,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v25_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v26_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v27_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v28_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -512,9 +530,9 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add evidence-profile presets combining v21-v27 knobs.
+5. Use `bounded_readable` as the default profile for the first real benchmark subset.
 6. Add path-level selector policies only if real benchmark state needs them.
-7. Add H4 policy search over runtime knobs.
+7. Add H4 policy search over runtime knobs and evidence profiles.
 8. Measure transfer and Pareto tradeoffs.
 9. Keep aligning with new harness / runtime papers.
 10. Keep backbone probes behind env vars only.
@@ -543,6 +561,8 @@ python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fi
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_full
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --action-arg-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_evidence
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --state-delta-verbosity full --state-delta-max-raw-value-bytes 128 --action-arg-max-raw-value-bytes 128 --state-snapshot-max-raw-value-bytes 128 --output-dir artifacts/harness_fixture_benchmark_budgeted_snapshot
+python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --evidence-profile bounded_readable --output-dir artifacts/harness_fixture_benchmark_bounded_readable
+python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level H3 --evidence-profile compact_private --output-dir artifacts/harness_fixture_benchmark_compact_private
 python3 scripts/measure_trace_artifacts.py artifacts/harness_fixture_benchmark artifacts/harness_fixture_benchmark_compact artifacts/harness_fixture_benchmark_hash_only
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker none --level all --output-dir artifacts/harness_policy_diagnostics

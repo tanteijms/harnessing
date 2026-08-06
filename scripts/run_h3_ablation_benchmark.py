@@ -12,6 +12,7 @@ if str(ROOT) not in sys.path:
 
 from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
 from harness_runtime.core import (
+    EVIDENCE_PROFILE_NAMES,
     EpisodeSpec,
     STATE_DELTA_VERBOSITIES,
     build_fault_injection_scenarios,
@@ -20,6 +21,8 @@ from harness_runtime.core import (
     build_policy_diagnostic_scenarios,
     build_provenance_poisoning_scenarios,
     build_smoke_scenarios,
+    policy_config_from_evidence_profile,
+    policy_config_with_overrides,
     parse_namespace_path_budget_json,
     parse_namespace_raw_value_budget_json,
     run_h3_ablation_benchmark,
@@ -54,7 +57,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_h3_ablation"))
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
-    parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
+    parser.add_argument("--evidence-profile", choices=sorted(EVIDENCE_PROFILE_NAMES))
+    parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES))
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
     parser.add_argument("--state-delta-namespace-max-raw-value-bytes")
     parser.add_argument("--state-delta-max-changed-paths", type=int)
@@ -86,15 +90,40 @@ def main() -> None:
         source = {"suite": args.suite}
         out = args.output_dir / args.suite
 
-    state_delta_namespace_budget = parse_namespace_raw_value_budget_json(args.state_delta_namespace_max_raw_value_bytes)
-    state_delta_namespace_path_budget = parse_namespace_path_budget_json(args.state_delta_namespace_max_changed_paths)
-    state_snapshot_namespace_budget = parse_namespace_raw_value_budget_json(
-        args.state_snapshot_namespace_max_raw_value_bytes
+    state_delta_namespace_budget = (
+        parse_namespace_raw_value_budget_json(args.state_delta_namespace_max_raw_value_bytes)
+        if args.state_delta_namespace_max_raw_value_bytes is not None
+        else None
+    )
+    state_delta_namespace_path_budget = (
+        parse_namespace_path_budget_json(args.state_delta_namespace_max_changed_paths)
+        if args.state_delta_namespace_max_changed_paths is not None
+        else None
+    )
+    state_snapshot_namespace_budget = (
+        parse_namespace_raw_value_budget_json(args.state_snapshot_namespace_max_raw_value_bytes)
+        if args.state_snapshot_namespace_max_raw_value_bytes is not None
+        else None
+    )
+    effective_policy_config = policy_config_with_overrides(
+        policy_config_from_evidence_profile(args.evidence_profile),
+        state_delta_verbosity=args.state_delta_verbosity,
+        state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
+        state_delta_namespace_max_raw_value_bytes=state_delta_namespace_budget,
+        state_delta_max_changed_paths=args.state_delta_max_changed_paths,
+        state_delta_namespace_max_changed_paths=state_delta_namespace_path_budget,
+        action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
+        observation_text_max_raw_value_bytes=args.observation_text_max_raw_value_bytes,
+        tool_return_text_max_raw_value_bytes=args.tool_return_text_max_raw_value_bytes,
+        summary_text_max_raw_value_bytes=args.summary_text_max_raw_value_bytes,
+        state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
+        state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_budget,
     )
     result = run_h3_ablation_benchmark(
         specs,
         out,
         action_ranker=ranker,
+        evidence_profile=args.evidence_profile,
         state_delta_verbosity=args.state_delta_verbosity,
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
         state_delta_namespace_max_raw_value_bytes=state_delta_namespace_budget,
@@ -110,17 +139,18 @@ def main() -> None:
     payload = {
         "config": config.redacted() if config is not None else {"ranker": "none"},
         **source,
-        "state_delta_verbosity": args.state_delta_verbosity,
-        "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
-        "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_budget,
-        "state_delta_max_changed_paths": args.state_delta_max_changed_paths,
-        "state_delta_namespace_max_changed_paths": state_delta_namespace_path_budget,
-        "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
-        "observation_text_max_raw_value_bytes": args.observation_text_max_raw_value_bytes,
-        "tool_return_text_max_raw_value_bytes": args.tool_return_text_max_raw_value_bytes,
-        "summary_text_max_raw_value_bytes": args.summary_text_max_raw_value_bytes,
-        "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
-        "state_snapshot_namespace_max_raw_value_bytes": state_snapshot_namespace_budget,
+        "evidence_profile": effective_policy_config.evidence_profile,
+        "state_delta_verbosity": effective_policy_config.state_delta_verbosity,
+        "state_delta_max_raw_value_bytes": effective_policy_config.state_delta_max_raw_value_bytes,
+        "state_delta_namespace_max_raw_value_bytes": effective_policy_config.state_delta_namespace_max_raw_value_bytes,
+        "state_delta_max_changed_paths": effective_policy_config.state_delta_max_changed_paths,
+        "state_delta_namespace_max_changed_paths": effective_policy_config.state_delta_namespace_max_changed_paths,
+        "action_arg_max_raw_value_bytes": effective_policy_config.action_arg_max_raw_value_bytes,
+        "observation_text_max_raw_value_bytes": effective_policy_config.observation_text_max_raw_value_bytes,
+        "tool_return_text_max_raw_value_bytes": effective_policy_config.tool_return_text_max_raw_value_bytes,
+        "summary_text_max_raw_value_bytes": effective_policy_config.summary_text_max_raw_value_bytes,
+        "state_snapshot_max_raw_value_bytes": effective_policy_config.state_snapshot_max_raw_value_bytes,
+        "state_snapshot_namespace_max_raw_value_bytes": effective_policy_config.state_snapshot_namespace_max_raw_value_bytes,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "results": compact_results_for_stdout(result["results"]),

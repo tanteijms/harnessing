@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
 from .core import (
+    EVIDENCE_PROFILE_NAMES,
     STATE_ARTIFACT_NAMESPACES,
     STATE_DELTA_NAMESPACES,
     STATE_DELTA_VERBOSITIES,
@@ -128,6 +129,9 @@ def validate_policy_config(config: Any, source: str) -> None:
     name = config.get("name")
     if not isinstance(name, str) or not name:
         raise TraceSchemaError(f"{source}: policy_config.name must be a non-empty string")
+    evidence_profile = config.get("evidence_profile", "custom")
+    if not isinstance(evidence_profile, str) or evidence_profile not in (EVIDENCE_PROFILE_NAMES | {"custom"}):
+        raise TraceSchemaError(f"{source}: policy_config.evidence_profile must be custom or a supported evidence profile")
     for field in POLICY_CONFIG_BOOL_FIELDS:
         if not isinstance(config.get(field), bool):
             raise TraceSchemaError(f"{source}: policy_config.{field} must be bool")

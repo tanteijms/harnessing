@@ -7,7 +7,14 @@ import unittest
 from pathlib import Path
 
 from harness_runtime.artifact_metrics import summarize_artifact_paths
-from harness_runtime.core import Action, HarnessLevel, HarnessPolicyConfig, run_benchmark, run_h3_ablation_benchmark
+from harness_runtime.core import (
+    Action,
+    HarnessLevel,
+    HarnessPolicyConfig,
+    policy_config_from_evidence_profile,
+    run_benchmark,
+    run_h3_ablation_benchmark,
+)
 from harness_runtime.fixtures import load_fixture_specs
 
 
@@ -235,6 +242,32 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(evidence_metrics["state_snapshot_values_omitted_nodes"], 0)
             self.assertGreater(evidence_metrics["omitted_state_snapshot_value_bytes"], 0)
             self.assertGreater(evidence_metrics["raw_state_snapshot_value_nodes"], 0)
+
+    def test_groups_metrics_by_compact_private_evidence_profile(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "compact-private"
+            run_benchmark(
+                HarnessLevel.H3,
+                [spec],
+                out,
+                policy_config=policy_config_from_evidence_profile("compact_private"),
+            )
+
+            metrics = summarize_artifact_paths([out])
+            profile_metrics = metrics["by_evidence_profile"]["compact_private"]
+            scenario = metrics["scenarios"][0]
+
+            self.assertEqual(metrics["scenario_count"], 1)
+            self.assertEqual(scenario["evidence_profile"], "compact_private")
+            self.assertEqual(profile_metrics["raw_state_value_nodes"], 0)
+            self.assertEqual(profile_metrics["raw_action_arg_value_nodes"], 0)
+            self.assertEqual(profile_metrics["raw_state_snapshot_value_nodes"], 0)
+            self.assertGreater(profile_metrics["action_arg_values_omitted_nodes"], 0)
+            self.assertGreater(profile_metrics["state_snapshot_values_omitted_nodes"], 0)
 
     def test_state_snapshot_namespace_budget_only_omits_selected_namespace(self) -> None:
         spec = next(

@@ -86,7 +86,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 88 tests
+Ran 92 tests
 OK
 ```
 
@@ -1115,11 +1115,111 @@ errors = []
 
 当前边界：
 
-- 还没有 evidence-profile preset，例如 `compact_private`。
+- v28 已补 evidence-profile preset。
 - 还没有 path-level selector policy，例如 `database.reports.* = 4`。
 - 还没有真实 benchmark subset。
 
-## 13. backbone 接入方式
+## 13. v28: evidence-profile preset
+
+v28 把 v21-v27 的 evidence knobs 收敛成三个可披露 profile：
+
+```text
+readable_full
+bounded_readable
+compact_private
+```
+
+CLI：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --fixture examples/policy_diagnostic_fixtures.jsonl \
+  --ranker none \
+  --level H3 \
+  --evidence-profile bounded_readable \
+  --output-dir /tmp/harness_profile_probe_fixture_bounded
+
+python3 scripts/run_h3_ablation_benchmark.py \
+  --fixture examples/policy_diagnostic_fixtures.jsonl \
+  --ranker none \
+  --evidence-profile compact_private \
+  --output-dir /tmp/harness_profile_probe_ablation
+```
+
+语义：
+
+- `readable_full`：默认全量可读。
+- `bounded_readable`：小值保留 raw，大值写 hash/size/type evidence。
+- `compact_private`：最大程度减少 raw exposure。
+
+11-case fixture：
+
+```text
+readable_full H3 success_rate = 1.0
+bounded_readable H3 success_rate = 1.0
+compact_private H3 success_rate = 1.0
+```
+
+long-text stress：
+
+```text
+readable_full:
+  trace_bytes = 117863
+  summary_bytes = 39657
+  state_bytes = 34427
+  raw_action_arg_value_bytes = 33865
+  raw_summary_text_value_bytes = 33833
+
+bounded_readable:
+  trace_bytes = 5240
+  summary_bytes = 6334
+  state_bytes = 1071
+  raw_action_arg_value_bytes = 37
+  raw_summary_text_value_bytes = 9
+
+compact_private:
+  trace_bytes = 5525
+  summary_bytes = 6489
+  state_bytes = 2368
+  raw action/state/text exposure = 0
+```
+
+compact fixture ablation：
+
+```text
+full = 1.0
+no_context_isolation = 1.0
+no_tool_gate = 0.9090909090909091
+no_provenance_gate = 0.9090909090909091
+no_provenance_audit = 0.8181818181818182
+no_executor_scope = 0.9090909090909091
+no_required_state = 0.8181818181818182
+no_postcondition_verifier = 0.45454545454545453
+no_recovery = 0.45454545454545453
+```
+
+验证：
+
+```text
+compact fixture + policy validation = 20 scenario dirs, errors = []
+compact ablation + bounded fixture + readable fixture validation = 121 scenario dirs, errors = []
+long readable + bounded + compact validation = 3 scenario dirs, errors = []
+```
+
+关键结论：
+
+- `bounded_readable` 适合作为真实 benchmark subset 的默认 profile。
+- `compact_private` 是 raw exposure lower-bound profile。
+- profile 不改变 H3 component drop 结构。
+- artifact metrics 现在有 `by_evidence_profile`。
+
+当前边界：
+
+- 还没有 real benchmark subset。
+- 还没有 blind vs backbone-assisted profile ablation。
+- 还没有 H4 profile / knob search。
+
+## 14. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -1136,7 +1236,7 @@ errors = []
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 14. 明早 8 点的交接检查
+## 15. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -1151,21 +1251,21 @@ errors = []
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. evidence-profile preset 是否开始设计，避免每轮实验都手写一串 budget knobs。
+8. `bounded_readable` 是否可以作为真实 benchmark subset 的默认 profile。
 
-## 15. 下一步实验建议
+## 16. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 组合 v21-v27 的 knobs 做 evidence-profile preset。
+5. 在真实大对象 benchmark 上用 `readable_full` / `bounded_readable` / `compact_private` 复测 evidence-cost table。
+6. 把 `bounded_readable` 作为默认 profile 接真实 subset。
 7. 如真实 benchmark 需要，再做 path-level selector policy。
-8. 最后再做 H4 runtime search。
+8. 最后再做 H4 runtime/profile search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 16. 当前仓库定位
+## 17. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 
