@@ -70,6 +70,7 @@
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - configurable `state_delta` verbosity: `full` / `compact` / `hash_only`
+- path-level raw-value byte budget for `state_delta`
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -79,7 +80,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 57 tests
+Ran 62 tests
 OK
 ```
 
@@ -334,6 +335,7 @@ hash_only = 只在 namespace 层记录 before_hash / after_hash / changed
 python3 scripts/run_fixture_benchmark.py --state-delta-verbosity compact ...
 python3 scripts/run_policy_diagnostic_benchmark.py --state-delta-verbosity compact ...
 python3 scripts/run_h3_ablation_benchmark.py --state-delta-verbosity compact ...
+python3 scripts/run_fixture_benchmark.py --state-delta-max-raw-value-bytes 128 ...
 ```
 
 验证结果：
@@ -390,7 +392,6 @@ mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大
 
 - per-namespace verbosity
 - top-k changed paths
-- path-level byte budget
 - changed-path hash index
 
 ## 5. v20: evidence-cost metric
@@ -446,7 +447,83 @@ hash_only  64007        19708              0          0          104         0  
 Universal harnesses need measurable evidence policies, not only action policies.
 ```
 
-## 6. backbone 接入方式
+## 6. v21: path-level raw-value budget
+
+v21 做了 `state_delta` 的 path-level raw-value budget：
+
+```text
+state_delta_max_raw_value_bytes = null | non-negative int
+```
+
+默认是 `null`，保持旧行为。设置为整数后，`full` 模式里超过预算的 changed leaf 不再写：
+
+```text
+before / after
+```
+
+而是写：
+
+```text
+before_hash
+after_hash
+before_type
+after_type
+before_size_bytes
+after_size_bytes
+raw_value_budget_bytes
+raw_values_omitted = true
+```
+
+这相当于：
+
+```text
+full readability when values are small
+hash evidence when values are too large
+```
+
+大对象 stress 结果：
+
+```text
+scenario = mcpmark_large_database_state_delta_budget_stress
+large field ~= 50KB
+
+H3 behavior:
+full             success_rate = 1.0
+full:max_raw=128 success_rate = 1.0
+compact          success_rate = 1.0
+
+validator:
+validated = 3 scenario artifact dirs
+errors = []
+```
+
+evidence-cost table：
+
+```text
+policy            trace_bytes  state_delta_bytes  raw_nodes  raw_bytes  hash_nodes  omitted_nodes  omitted_bytes
+full              706332       301768             3          300085     0           0              0
+full:max_raw=128  407145       2544               0          0          3           3              300085
+compact           406803       2226               0          0          3           0              0
+```
+
+关键解释：
+
+- `full:max_raw=128` 保留了 changed path、hash、type、size，不写大 raw value。
+- `state_delta_bytes` 从 301768 降到 2544。
+- `raw_state_value_nodes` 从 3 降到 0。
+- `omitted_raw_value_bytes` 记录了被省略的原始值规模。
+- trace 总大小没有降到特别低，因为 action args 仍然包含大参数；这正好指出 v22 可以做 action-argument redaction / hashing。
+
+这轮让 evidence policy 更接近真实系统：
+
+```text
+small values are readable
+large values are auditable by hash
+policy_config records the budget
+validator rejects malformed budgets
+```
+
+## 7. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -463,7 +540,7 @@ Universal harnesses need measurable evidence policies, not only action policies.
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 7. 明早 8 点的交接检查
+## 8. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -478,20 +555,21 @@ Universal harnesses need measurable evidence policies, not only action policies.
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. evidence-cost metric 是否接入真实 benchmark subset，而不是只在 mini fixture 上跑。
+8. action args 是否需要加入 redaction / hashing，否则大工具参数仍会撑大 trace。
 
-## 8. 下一步实验建议
+## 9. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 在真实大对象 benchmark 上复测 evidence-cost table，看 compact/hash_only 何时真正降低 trace bytes。
-6. 给大对象 state delta 加 per-namespace / top-k / path-level budget。
-7. 最后再做 H4 runtime search。
-8. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
+5. 在真实大对象 benchmark 上复测 evidence-cost table。
+6. 做 action-argument redaction / hashing，避免大工具参数撑大 trace。
+7. 给大对象 state delta 加 per-namespace / top-k changed paths。
+8. 最后再做 H4 runtime search。
+9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 9. 当前仓库定位
+## 10. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

@@ -6,6 +6,26 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
 
+NUMERIC_METRIC_FIELDS = {
+    "changed_namespace_nodes",
+    "created_path_edges",
+    "deleted_path_edges",
+    "event_count",
+    "hash_evidence_nodes",
+    "modified_path_edges",
+    "omitted_raw_value_bytes",
+    "raw_state_value_bytes",
+    "raw_state_value_nodes",
+    "raw_values_omitted_nodes",
+    "state_bytes",
+    "state_delta_bytes",
+    "state_delta_events",
+    "summary_bytes",
+    "trace_bytes",
+    "type_evidence_nodes",
+}
+
+
 def iter_scenario_dirs(path: Path) -> Iterable[Path]:
     if (path / "summary.json").exists() and (path / "trace.jsonl").exists():
         yield path
@@ -44,6 +64,14 @@ def _update_state_delta_metrics(delta: Any, metrics: Counter) -> None:
             metrics["hash_evidence_nodes"] += 1
         if "before_type" in delta or "after_type" in delta:
             metrics["type_evidence_nodes"] += 1
+        if delta.get("raw_values_omitted") is True:
+            metrics["raw_values_omitted_nodes"] += 1
+            before_size = delta.get("before_size_bytes", 0)
+            after_size = delta.get("after_size_bytes", 0)
+            if isinstance(before_size, int):
+                metrics["omitted_raw_value_bytes"] += before_size
+            if isinstance(after_size, int):
+                metrics["omitted_raw_value_bytes"] += after_size
         if delta.get("changed") is True:
             metrics["changed_namespace_nodes"] += 1
         if isinstance(delta.get("modified"), list):
@@ -80,11 +108,23 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
 
     policy_config = summary.get("policy_config", {})
     verbosity = policy_config.get("state_delta_verbosity", "unknown") if isinstance(policy_config, dict) else "unknown"
+    max_raw_value_bytes = (
+        policy_config.get("state_delta_max_raw_value_bytes")
+        if isinstance(policy_config, dict)
+        else None
+    )
+    state_delta_policy = (
+        f"{verbosity}:max_raw={max_raw_value_bytes}"
+        if max_raw_value_bytes is not None
+        else str(verbosity)
+    )
     payload = {
         "path": str(path),
         "scenario": summary.get("scenario", path.name),
         "policy_level": summary.get("policy_level", "unknown"),
         "state_delta_verbosity": verbosity,
+        "state_delta_max_raw_value_bytes": max_raw_value_bytes,
+        "state_delta_policy": state_delta_policy,
         "trace_bytes": trace_path.stat().st_size,
         "summary_bytes": summary_path.stat().st_size,
         "state_bytes": state_path.stat().st_size if state_path.exists() else 0,
@@ -96,6 +136,8 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "raw_state_value_bytes": metrics["raw_state_value_bytes"],
         "hash_evidence_nodes": metrics["hash_evidence_nodes"],
         "type_evidence_nodes": metrics["type_evidence_nodes"],
+        "raw_values_omitted_nodes": metrics["raw_values_omitted_nodes"],
+        "omitted_raw_value_bytes": metrics["omitted_raw_value_bytes"],
         "changed_namespace_nodes": metrics["changed_namespace_nodes"],
         "modified_path_edges": metrics["modified_path_edges"],
         "created_path_edges": metrics["created_path_edges"],
@@ -110,15 +152,21 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
         scenario_rows.extend(summarize_scenario_dir(scenario_dir) for scenario_dir in iter_scenario_dirs(path))
     totals = Counter()
     by_verbosity: Dict[str, Counter] = {}
+    by_policy: Dict[str, Counter] = {}
     for row in scenario_rows:
         verbosity = str(row["state_delta_verbosity"])
+        policy = str(row["state_delta_policy"])
         bucket = by_verbosity.setdefault(verbosity, Counter())
-        for key, value in row.items():
+        policy_bucket = by_policy.setdefault(policy, Counter())
+        for key in NUMERIC_METRIC_FIELDS:
+            value = row.get(key)
             if isinstance(value, int):
                 totals[key] += value
                 bucket[key] += value
+                policy_bucket[key] += value
         totals["scenario_count"] += 1
         bucket["scenario_count"] += 1
+        policy_bucket["scenario_count"] += 1
 
     return {
         "scenario_count": len(scenario_rows),
@@ -126,6 +174,10 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
         "by_state_delta_verbosity": {
             key: dict(sorted(value.items()))
             for key, value in sorted(by_verbosity.items())
+        },
+        "by_state_delta_policy": {
+            key: dict(sorted(value.items()))
+            for key, value in sorted(by_policy.items())
         },
         "scenarios": scenario_rows,
     }

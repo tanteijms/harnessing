@@ -21,6 +21,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_fixture_benchmark"))
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
+    parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
     return parser.parse_args()
 
 
@@ -35,7 +36,10 @@ def main() -> None:
 
     specs = load_fixture_specs(args.fixture)
     levels = list(HarnessLevel) if args.level == "all" else [HarnessLevel(args.level)]
-    policy_config = HarnessPolicyConfig(state_delta_verbosity=args.state_delta_verbosity)
+    policy_config = HarnessPolicyConfig(
+        state_delta_verbosity=args.state_delta_verbosity,
+        state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
+    )
     results = {}
     for level in levels:
         out = args.output_dir / args.fixture.stem / level.value
@@ -55,6 +59,7 @@ def main() -> None:
         "config": config.redacted() if config is not None else {"ranker": "none"},
         "fixture": str(args.fixture),
         "state_delta_verbosity": args.state_delta_verbosity,
+        "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "benchmarks": sorted(

@@ -128,6 +128,16 @@ def validate_policy_config(config: Any, source: str) -> None:
     verbosity = config.get("state_delta_verbosity", "full")
     if not isinstance(verbosity, str) or verbosity not in STATE_DELTA_VERBOSITIES:
         raise TraceSchemaError(f"{source}: policy_config.state_delta_verbosity must be one of {sorted(STATE_DELTA_VERBOSITIES)}")
+    max_raw_value_bytes = config.get("state_delta_max_raw_value_bytes")
+    if (
+        max_raw_value_bytes is not None
+        and (
+            isinstance(max_raw_value_bytes, bool)
+            or not isinstance(max_raw_value_bytes, int)
+            or max_raw_value_bytes < 0
+        )
+    ):
+        raise TraceSchemaError(f"{source}: policy_config.state_delta_max_raw_value_bytes must be a non-negative integer or null")
 
 
 def validate_action(action: Dict[str, Any], source: str) -> None:

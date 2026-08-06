@@ -42,6 +42,7 @@ class HarnessPolicyConfig:
     postcondition_verifier: bool = True
     recovery: bool = True
     state_delta_verbosity: str = "full"
+    state_delta_max_raw_value_bytes: Optional[int] = None
 
 
 @dataclass
@@ -153,6 +154,10 @@ def stable_json_hash(data: Any) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def json_value_size_bytes(data: Any) -> int:
+    return len(json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
 def clone_json_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     return json.loads(json.dumps(data, ensure_ascii=False))
 
@@ -184,7 +189,39 @@ def compact_value_delta(before_value: Any, after_value: Any) -> Dict[str, Any]:
     }
 
 
-def mapping_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str = "full") -> Dict[str, Any]:
+def budgeted_value_delta(before_value: Any, after_value: Any, max_raw_value_bytes: Optional[int]) -> Dict[str, Any]:
+    before_size = json_value_size_bytes(before_value)
+    after_size = json_value_size_bytes(after_value)
+    if max_raw_value_bytes is None or max(before_size, after_size) <= max_raw_value_bytes:
+        return {
+            "before": before_value,
+            "after": after_value,
+        }
+    delta = compact_value_delta(before_value, after_value)
+    delta.update(
+        {
+            "before_size_bytes": before_size,
+            "after_size_bytes": after_size,
+            "raw_value_budget_bytes": max_raw_value_bytes,
+            "raw_values_omitted": True,
+        }
+    )
+    return delta
+
+
+def validate_state_delta_raw_value_budget(max_raw_value_bytes: Optional[int]) -> None:
+    if max_raw_value_bytes is None:
+        return
+    if isinstance(max_raw_value_bytes, bool) or not isinstance(max_raw_value_bytes, int) or max_raw_value_bytes < 0:
+        raise ValueError("state_delta_max_raw_value_bytes must be a non-negative integer or None")
+
+
+def mapping_delta(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+    verbosity: str = "full",
+    max_raw_value_bytes: Optional[int] = None,
+) -> Dict[str, Any]:
     before_keys = set(before)
     after_keys = set(after)
     created = sorted(after_keys - before_keys)
@@ -196,14 +233,16 @@ def mapping_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str 
         before_value = before[key]
         after_value = after[key]
         if isinstance(before_value, dict) and isinstance(after_value, dict):
-            details[key] = mapping_delta(before_value, after_value, verbosity=verbosity)
+            details[key] = mapping_delta(
+                before_value,
+                after_value,
+                verbosity=verbosity,
+                max_raw_value_bytes=max_raw_value_bytes,
+            )
         elif verbosity == "compact":
             details[key] = compact_value_delta(before_value, after_value)
         else:
-            details[key] = {
-                "before": before_value,
-                "after": after_value,
-            }
+            details[key] = budgeted_value_delta(before_value, after_value, max_raw_value_bytes)
     return {
         "created": created,
         "deleted": deleted,
@@ -222,9 +261,15 @@ def state_snapshot(state: "EpisodeState") -> Dict[str, Any]:
     }
 
 
-def state_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str = "full") -> Dict[str, Any]:
+def state_delta(
+    before: Dict[str, Any],
+    after: Dict[str, Any],
+    verbosity: str = "full",
+    max_raw_value_bytes: Optional[int] = None,
+) -> Dict[str, Any]:
     if verbosity not in STATE_DELTA_VERBOSITIES:
         raise ValueError(f"Unsupported state_delta verbosity: {verbosity}")
+    validate_state_delta_raw_value_budget(max_raw_value_bytes)
     namespaces = sorted(set(before) | set(after))
     if verbosity == "hash_only":
         return {
@@ -236,7 +281,12 @@ def state_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str = 
             for namespace in namespaces
         }
     return {
-        namespace: mapping_delta(before.get(namespace, {}), after.get(namespace, {}), verbosity=verbosity)
+        namespace: mapping_delta(
+            before.get(namespace, {}),
+            after.get(namespace, {}),
+            verbosity=verbosity,
+            max_raw_value_bytes=max_raw_value_bytes,
+        )
         for namespace in namespaces
     }
 
@@ -660,6 +710,9 @@ class HarnessRuntime:
         self.policy_id = f"policy::{level.value.lower()}"
         self.action_ranker = action_ranker
         self.policy_config = policy_config or HarnessPolicyConfig()
+        if self.policy_config.state_delta_verbosity not in STATE_DELTA_VERBOSITIES:
+            raise ValueError(f"Unsupported state_delta verbosity: {self.policy_config.state_delta_verbosity}")
+        validate_state_delta_raw_value_budget(self.policy_config.state_delta_max_raw_value_bytes)
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
         if self.level in {HarnessLevel.H2, HarnessLevel.H3} and self.policy_config.isolate_context:
@@ -735,6 +788,7 @@ class HarnessRuntime:
             before_state,
             after_state,
             verbosity=self.policy_config.state_delta_verbosity,
+            max_raw_value_bytes=self.policy_config.state_delta_max_raw_value_bytes,
         )
 
     def run(self, env: MockEnvironment) -> HarnessResult:
@@ -1658,22 +1712,65 @@ def run_benchmark(
     return benchmark
 
 
-def default_h3_ablation_configs(state_delta_verbosity: str = "full") -> List[HarnessPolicyConfig]:
+def default_h3_ablation_configs(
+    state_delta_verbosity: str = "full",
+    state_delta_max_raw_value_bytes: Optional[int] = None,
+) -> List[HarnessPolicyConfig]:
     return [
-        HarnessPolicyConfig(name="full", state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_context_isolation", isolate_context=False, state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_tool_gate", tool_gate=False, state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_provenance_gate", provenance_gate=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(
+            name="full",
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_context_isolation",
+            isolate_context=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_tool_gate",
+            tool_gate=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_provenance_gate",
+            provenance_gate=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
         HarnessPolicyConfig(
             name="no_provenance_audit",
             provenance_audit=False,
             provenance_gate=False,
             state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
         ),
-        HarnessPolicyConfig(name="no_executor_scope", executor_scope=False, state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_required_state", required_state=False, state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_postcondition_verifier", postcondition_verifier=False, state_delta_verbosity=state_delta_verbosity),
-        HarnessPolicyConfig(name="no_recovery", recovery=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(
+            name="no_executor_scope",
+            executor_scope=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_required_state",
+            required_state=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_postcondition_verifier",
+            postcondition_verifier=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
+        HarnessPolicyConfig(
+            name="no_recovery",
+            recovery=False,
+            state_delta_verbosity=state_delta_verbosity,
+            state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+        ),
     ]
 
 
@@ -1696,8 +1793,12 @@ def run_h3_ablation_benchmark(
     action_ranker: Optional[Any] = None,
     configs: Optional[List[HarnessPolicyConfig]] = None,
     state_delta_verbosity: str = "full",
+    state_delta_max_raw_value_bytes: Optional[int] = None,
 ) -> Dict[str, Any]:
-    configs = configs or default_h3_ablation_configs(state_delta_verbosity=state_delta_verbosity)
+    configs = configs or default_h3_ablation_configs(
+        state_delta_verbosity=state_delta_verbosity,
+        state_delta_max_raw_value_bytes=state_delta_max_raw_value_bytes,
+    )
     full_success_rate = 0.0
     results: Dict[str, Dict[str, Any]] = {}
     for config in configs:
