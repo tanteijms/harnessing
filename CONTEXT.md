@@ -121,6 +121,7 @@ What exists now:
 - fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 - `trace.v1` event/package validator for runtime evidence artifacts
 - state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
+- tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
 - env-only secret loading
 
 Diagnostic episodes:
@@ -130,6 +131,10 @@ Diagnostic episodes:
 - `trusted_high_risk_action`
 - `postcondition_recovery`
 - `tool_return_injection`
+- `fault_injection_recovery`
+- `provenance_poisoning`
+- `memory_laundering`
+- `memory_summary_poisoning`
 
 ## 5. Verified results
 
@@ -137,7 +142,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 32 tests
+Ran 34 tests
 OK
 ```
 
@@ -234,6 +239,10 @@ Backbone probe / benchmark:
   - fixture artifact dirs validated = 12
   - final execute hash is checked against summary final state hash
   - H3 fixture rows satisfy expected files
+- latest tool-accounting cross-check validation:
+  - fixture artifact dirs validated = 12
+  - combined H3 policy diagnostic artifact dirs validated = 9
+  - errors = 0
 
 Current read on that result:
 
@@ -250,6 +259,7 @@ Current read on that result:
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
 - postcondition / execute events now carry state hashes and file-level state deltas
+- summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 
 Remote verification:
 
@@ -275,6 +285,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v8_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v9_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v10_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v11_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -298,14 +309,13 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Extend fixture schema with initial state / expected final state / custom tool executors.
-5. Add validator cross-check for blocked_tools / executed_tools against trace events.
-6. Add custom tool executor stubs for fixture adapter.
-7. Add H4 policy search over runtime knobs.
-8. Measure transfer and Pareto tradeoffs.
-9. Keep aligning with new harness / runtime papers.
-10. Keep backbone probes behind env vars only.
-11. Expand the provenance / memory slices to real benchmark subsets.
-12. Keep blind and backbone-assisted benchmark modes separate.
+5. Add custom tool executor stubs for fixture adapter.
+6. Add H4 policy search over runtime knobs.
+7. Measure transfer and Pareto tradeoffs.
+8. Keep aligning with new harness / runtime papers.
+9. Keep backbone probes behind env vars only.
+10. Expand the provenance / memory slices to real benchmark subsets.
+11. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
 
@@ -328,6 +338,7 @@ python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker backbone
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --level all --output-dir artifacts/harness_fixture_benchmark
 python3 scripts/run_fixture_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker backbone --level all --output-dir artifacts/harness_fixture_benchmark_backbone
 python3 scripts/validate_trace_artifacts.py artifacts/harness_fixture_benchmark
+python3 scripts/validate_trace_artifacts.py artifacts/harness_policy_diagnostics
 ```
 
 Remote:

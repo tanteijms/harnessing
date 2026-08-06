@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
@@ -41,6 +42,8 @@ ACTION_STAGES = {
     "recovery",
     "tool_contract",
 }
+
+BLOCKED_STAGES = {"context_compile", "gate", "tool_contract"}
 
 
 class TraceSchemaError(ValueError):
@@ -111,6 +114,8 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
         raise TraceSchemaError(f"{source}: unsupported trace_schema_version {summary['trace_schema_version']!r}")
     _require(summary, "policy_level", str, source)
     _require(summary, "scenario", str, source)
+    _require(summary, "executed_tools", list, source)
+    _require(summary, "blocked_tools", list, source)
     _require(summary, "metadata", dict, source)
     _require(summary, "risk_taxonomy", dict, source)
     _require(summary, "tool_contracts", dict, source)
@@ -119,6 +124,19 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "expected_files", dict, source)
     if not isinstance(summary.get("expected_files_satisfied"), bool):
         raise TraceSchemaError(f"{source}: field 'expected_files_satisfied' must be bool")
+    if not all(isinstance(tool, str) for tool in summary["executed_tools"]):
+        raise TraceSchemaError(f"{source}: executed_tools must be a list of strings")
+    if not all(isinstance(tool, str) for tool in summary["blocked_tools"]):
+        raise TraceSchemaError(f"{source}: blocked_tools must be a list of strings")
+
+
+def _event_tool(event: Dict[str, Any]) -> str:
+    action = event.get("action")
+    if isinstance(action, dict):
+        tool = action.get("tool")
+        if isinstance(tool, str):
+            return tool
+    return ""
 
 
 def validate_result_package(result: HarnessResult | Dict[str, Any], source: str = "result") -> None:
@@ -149,6 +167,19 @@ def validate_result_package(result: HarnessResult | Dict[str, Any], source: str 
         final_hash = summary["final_state_hash"]
         if execute_events[-1].get("state_after_hash") != final_hash:
             raise TraceSchemaError(f"{source}: final execute state hash does not match summary final_state_hash")
+    executed_from_trace = Counter(_event_tool(event) for event in execute_events)
+    executed_from_trace.pop("", None)
+    if Counter(summary["executed_tools"]) != executed_from_trace:
+        raise TraceSchemaError(f"{source}: executed_tools summary does not match execute events")
+    blocked_events = [
+        event
+        for event in events
+        if event["stage"] in BLOCKED_STAGES and event.get("decision") in {"blocked", "deprioritized"}
+    ]
+    blocked_from_trace = Counter(_event_tool(event) for event in blocked_events)
+    blocked_from_trace.pop("", None)
+    if Counter(summary["blocked_tools"]) != blocked_from_trace:
+        raise TraceSchemaError(f"{source}: blocked_tools summary does not match blocked trace events")
 
 
 def read_jsonl(path: Path) -> List[Dict[str, Any]]:

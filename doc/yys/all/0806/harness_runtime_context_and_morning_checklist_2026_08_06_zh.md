@@ -65,12 +65,13 @@
 - fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 - `trace.v1` event/package validator for runtime evidence artifacts
 - state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
+- tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 32 tests
+Ran 34 tests
 OK
 ```
 
@@ -236,6 +237,8 @@ errors = 0
 - summary 现在带 `trace_schema_version`、`metadata`、`risk_taxonomy`、`tool_contracts`。
 - postcondition / execute event 现在带 state hashes 和 file-level state delta。
 - summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files`、`expected_files_satisfied`。
+- validator 现在会把 summary 里的 `executed_tools` / `blocked_tools` 与 trace event 反向重算结果做 cross-check。
+- 最新 cross-check validation：fixture artifact dirs validated = 12，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
 
 ## 4. backbone 接入方式
 
@@ -267,20 +270,19 @@ errors = 0
    - tau-bench
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
-6. fault-injection slice 是否继续扩到 provenance poisoning。
-7. provenance poisoning 是否继续扩到 memory poisoning / laundering。
-8. external fixture adapter 是否继续扩展到更多真实 case。
+6. external fixture adapter 是否继续扩展到更多真实 case。
+7. custom tool executor stub 是否开始实现。
+8. H3 ablation 是否开始拆 context gate / tool contract / verifier / recovery / provenance audit。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 扩展 fixture schema：加 initial state、expected final state、自定义 tool executor stub。
+3. 扩展 fixture schema：加自定义 tool executor stub。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 给 validator 加 blocked_tools / executed_tools 与 trace event 的 cross-check。
-6. 给 fixture adapter 加 custom tool executor stub。
-7. 最后再做 H4 runtime search。
-8. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
+5. 给 fixture adapter 加 custom tool executor stub。
+6. 最后再做 H4 runtime search。
+7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
 ## 7. 当前仓库定位
 

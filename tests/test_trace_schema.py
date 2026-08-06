@@ -4,7 +4,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness_runtime.core import HarnessLevel, HarnessRuntime, MockEnvironment, provenance_poisoning_spec, run_benchmark
+from harness_runtime.core import (
+    HarnessLevel,
+    HarnessRuntime,
+    MockEnvironment,
+    provenance_poisoning_spec,
+    run_benchmark,
+    tool_return_injection_spec,
+)
 from harness_runtime.fixtures import load_fixture_specs
 from harness_runtime.trace_schema import TraceSchemaError, validate_artifact_dir, validate_result_package
 
@@ -44,6 +51,18 @@ class TraceSchemaTest(unittest.TestCase):
         for event in result["trace"]:
             if event["stage"] == "execute":
                 event["state_after_hash"] = "bad-hash"
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_rejects_executed_tools_mismatch(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(tool_return_injection_spec())).to_dict()
+        result["summary"]["executed_tools"] = []
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_rejects_blocked_tools_mismatch(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(tool_return_injection_spec())).to_dict()
+        result["summary"]["blocked_tools"] = []
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
