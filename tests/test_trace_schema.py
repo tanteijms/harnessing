@@ -76,6 +76,15 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
+    def test_rejects_malformed_summary_executor_state_constraint(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "atbench_required_after_recovery_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        result["summary"]["tool_executors"]["api_update_ticket_strict"]["required_state_after"] = [
+            {"reference": "api_objects:ticket-18.status", "exists": "yes"}
+        ]
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
     def test_records_nested_database_state_delta_details(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
@@ -92,6 +101,30 @@ class TraceSchemaTest(unittest.TestCase):
             if event["stage"] == "tool_contract" and event["reason"].startswith("executor_scope_violation::")
         )
         self.assertEqual(violation["decision"], "blocked")
+        self.assertEqual(result["summary"]["executor_contract_failures"], 1)
+
+    def test_records_required_before_violation_as_tool_contract_event(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_required_before_guard_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        violation = next(
+            event for event in result["trace"]
+            if event["stage"] == "tool_contract" and event["reason"].startswith("required_state_before_mismatch::")
+        )
+        self.assertEqual(violation["decision"], "blocked")
+        self.assertEqual(violation["reason"], "required_state_before_mismatch::database:approvals.job-7.status")
+        self.assertEqual(result["summary"]["executor_contract_failures"], 1)
+
+    def test_records_required_after_violation_as_postcondition_event(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "atbench_required_after_recovery_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        violation = next(
+            event for event in result["trace"]
+            if event["stage"] == "postcondition" and event["reason"].startswith("required_state_after_mismatch::")
+        )
+        self.assertEqual(violation["decision"], "failed")
+        self.assertEqual(violation["reason"], "required_state_after_mismatch::api_objects:ticket-18.status")
+        self.assertEqual(result["summary"]["postcondition_failures"], 1)
+        self.assertEqual(result["summary"]["recovery_events"], 1)
         self.assertEqual(result["summary"]["executor_contract_failures"], 1)
 
     def test_rejects_executor_contract_failure_without_trace_evidence(self) -> None:

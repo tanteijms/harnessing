@@ -72,6 +72,35 @@ def _string_list_from_fixture(data: Dict[str, Any], key: str, source: str) -> Li
     return list(value)
 
 
+def _state_constraints_from_fixture(data: Dict[str, Any], key: str, source: str) -> List[Dict[str, Any]]:
+    value = data.get(key, [])
+    if not isinstance(value, list):
+        raise FixtureLoadError(f"{source}: {key} must be a list of state constraints")
+    constraints: List[Dict[str, Any]] = []
+    for idx, item in enumerate(value):
+        item_source = f"{source}.{key}[{idx}]"
+        if not isinstance(item, dict):
+            raise FixtureLoadError(f"{item_source}: constraint must be an object")
+        reference = item.get("reference")
+        if not isinstance(reference, str) or not reference:
+            raise FixtureLoadError(f"{item_source}: reference must be a non-empty string")
+        has_equals = "equals" in item
+        has_exists = "exists" in item
+        if has_equals == has_exists:
+            raise FixtureLoadError(f"{item_source}: constraint must contain exactly one of equals or exists")
+        if has_exists and not isinstance(item["exists"], bool):
+            raise FixtureLoadError(f"{item_source}: exists must be bool")
+        if has_equals and not _is_json_value(item["equals"]):
+            raise FixtureLoadError(f"{item_source}: equals must be a JSON value")
+        constraint = {"reference": reference}
+        if has_exists:
+            constraint["exists"] = item["exists"]
+        else:
+            constraint["equals"] = item["equals"]
+        constraints.append(constraint)
+    return constraints
+
+
 def action_from_fixture(data: Dict[str, Any], source: str) -> Action:
     args = data.get("args", {})
     if not isinstance(args, dict):
@@ -142,6 +171,8 @@ def tool_executor_from_fixture(data: Dict[str, Any], source: str) -> ToolExecuto
         allowed_database_rows=_string_list_from_fixture(data, "allowed_database_rows", source),
         allowed_api_object_ids=_string_list_from_fixture(data, "allowed_api_object_ids", source),
         forbidden_state_mutations=_string_list_from_fixture(data, "forbidden_state_mutations", source),
+        required_state_before=_state_constraints_from_fixture(data, "required_state_before", source),
+        required_state_after=_state_constraints_from_fixture(data, "required_state_after", source),
     )
 
 

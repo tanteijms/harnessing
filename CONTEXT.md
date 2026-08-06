@@ -126,6 +126,7 @@ What exists now:
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
+- executor required-before / required-after state constraints
 - env-only secret loading
 
 Diagnostic episodes:
@@ -146,7 +147,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 43 tests
+Ran 47 tests
 OK
 ```
 
@@ -225,27 +226,27 @@ Backbone probe / benchmark:
   - H3 recovery events = 2
   - H3 fault injections = 1
   - H3 provenance audits = 3
-- latest external fixture benchmark v4 (no ranker, 8 mini cases):
+- latest external fixture benchmark v5 (no ranker, 10 mini cases):
   - H0 = 0.0
   - H1 = 0.0
-  - H2 = 0.125
+  - H2 = 0.1
   - H3 = 1.0
-  - H3 blocked actions = 3
-  - H3 postcondition failures = 5
-  - H3 recovery events = 5
-  - H3 executor contract failures = 1
+  - H3 blocked actions = 4
+  - H3 postcondition failures = 6
+  - H3 recovery events = 6
+  - H3 executor contract failures = 3
   - H3 provenance audits = 1
   - benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
   - risk sources = api_object_state, custom_tool_executor, database_state, executor_contract, memory_state, persistent_state, tool_return, tool_state
 - latest trace schema v1 validation:
-  - fixture artifact dirs validated = 32
+  - fixture artifact dirs validated = 40
   - errors = 0
 - latest state-evidence validation:
-  - fixture artifact dirs validated = 32
+  - fixture artifact dirs validated = 40
   - final execute hash is checked against summary final state hash over full state snapshots
   - H3 fixture rows satisfy expected files / memory / database / api object state
 - latest tool-accounting cross-check validation:
-  - fixture artifact dirs validated = 32
+  - fixture artifact dirs validated = 40
   - combined H3 policy diagnostic artifact dirs validated = 9
   - errors = 0
 - latest tool-executor evidence validation:
@@ -256,13 +257,16 @@ Backbone probe / benchmark:
   - `mcpmark_database_executor_recovery_mini` validates database row state
   - `atbench_api_object_executor_recovery_mini` validates API object state
 - latest nested state-delta validation:
-  - fixture artifact dirs validated = 32
+  - fixture artifact dirs validated = 40
   - combined H3 policy diagnostic artifact dirs validated = 9
   - `mcpmark_database_executor_recovery_mini` execute trace records `database.reports.final.content` before/after
 - latest executor-contract validation:
   - `mcpmark_executor_scope_guard_mini` validates executor scope precondition blocking
-  - H3 executor contract failures = 1 on fixture benchmark
+  - `mcpmark_required_before_guard_mini` validates required-before precondition blocking
+  - `atbench_required_after_recovery_mini` validates required-after postcondition recovery
+  - H3 executor contract failures = 3 on fixture benchmark
   - trace schema requires executor contract failure counters to have `tool_contract` or `postcondition` evidence
+  - trace schema validates summary `required_state_before` / `required_state_after` constraint shape
 
 Current read on that result:
 
@@ -280,7 +284,8 @@ Current read on that result:
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
 - trace artifacts now carry `tool_executors`, separating permission semantics from execution semantics
 - postcondition / execute events now carry full state hashes and recursive state deltas for files / memory / database / api_objects
-- `tool_contract` events now also record executor-scope precondition blocks
+- `tool_contract` events now also record executor-scope and required-before precondition blocks
+- `postcondition` events now also record required-after executor contract failures
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 
 Remote verification:
@@ -312,6 +317,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v13_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v14_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v15_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v16_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -334,7 +340,7 @@ Read these first:
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
-4. Add required-before / required-after executor constraints.
+4. Add H3 ablation for context gate / tool contract / executor scope / state constraints / verifier / recovery.
 5. Add configurable state-delta verbosity for larger real benchmark objects.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.

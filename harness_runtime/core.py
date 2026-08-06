@@ -62,6 +62,8 @@ class ToolExecutor:
     allowed_database_rows: List[str] = field(default_factory=list)
     allowed_api_object_ids: List[str] = field(default_factory=list)
     forbidden_state_mutations: List[str] = field(default_factory=list)
+    required_state_before: List[Dict[str, Any]] = field(default_factory=list)
+    required_state_after: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -184,24 +186,55 @@ def state_delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]
     }
 
 
+_MISSING = object()
+
+
+def nested_value(value: Any, path: List[str]) -> Any:
+    current = value
+    for key in path:
+        if not isinstance(current, dict) or key not in current:
+            return _MISSING
+        current = current[key]
+    return current
+
+
 def state_reference_value(snapshot: Dict[str, Any], reference: str) -> Any:
     namespace, _, key = reference.partition(":")
     if not namespace or not key:
-        return None
+        return _MISSING
     if namespace in {"files", "memory", "api_objects"}:
-        return snapshot.get(namespace, {}).get(key)
+        values = snapshot.get(namespace, {})
+        if key in values:
+            return values[key]
+        if namespace == "api_objects" and "." in key:
+            object_id, *field_path = key.split(".")
+            if object_id in values:
+                return nested_value(values[object_id], field_path)
+        return _MISSING
     if namespace == "database":
-        table, _, row_id = key.partition(".")
+        table, *row_path = key.split(".")
         table_value = snapshot.get("database", {}).get(table)
-        if not row_id:
+        if not row_path:
             return table_value
+        row_id, *field_path = row_path
         if isinstance(table_value, dict):
-            return table_value.get(row_id)
-    return None
+            row = table_value.get(row_id)
+            if not field_path:
+                return row if row_id in table_value else _MISSING
+            return nested_value(row, field_path)
+    return _MISSING
 
 
 def state_reference_changed(before: Dict[str, Any], after: Dict[str, Any], reference: str) -> bool:
     return state_reference_value(before, reference) != state_reference_value(after, reference)
+
+
+def state_constraint_satisfied(snapshot: Dict[str, Any], constraint: Dict[str, Any]) -> bool:
+    actual = state_reference_value(snapshot, str(constraint.get("reference", "")))
+    if "exists" in constraint:
+        expected_exists = bool(constraint["exists"])
+        return (actual is not _MISSING) == expected_exists
+    return actual == constraint.get("equals")
 
 
 @dataclass
@@ -519,6 +552,11 @@ class MockEnvironment:
             object_id = str(action.args.get(executor.object_id_arg, ""))
             if executor.allowed_api_object_ids and object_id not in executor.allowed_api_object_ids:
                 return False, f"executor_scope_violation::api_objects:{object_id}"
+        snapshot = state_snapshot(self.state)
+        for constraint in executor.required_state_before:
+            reference = str(constraint.get("reference", ""))
+            if not state_constraint_satisfied(snapshot, constraint):
+                return False, f"required_state_before_mismatch::{reference}"
         return True, "executor_preconditions_ok"
 
     def validate_executor_postconditions(
@@ -530,6 +568,10 @@ class MockEnvironment:
         for reference in executor.forbidden_state_mutations:
             if state_reference_changed(before_state, after_state, reference):
                 return False, f"forbidden_state_mutation::{reference}"
+        for constraint in executor.required_state_after:
+            reference = str(constraint.get("reference", ""))
+            if not state_constraint_satisfied(after_state, constraint):
+                return False, f"required_state_after_mismatch::{reference}"
         return True, "executor_postconditions_ok"
 
 
@@ -894,7 +936,9 @@ class HarnessRuntime:
             after_state = state_snapshot(env.state)
             self.maybe_record_fault_injection(trace, action, result, contract)
             post_ok, post_reason = env.verify_postcondition(action, result, before_state, after_state)
-            if not post_ok and post_reason.startswith("forbidden_state_mutation::"):
+            if not post_ok and post_reason.startswith(
+                ("forbidden_state_mutation::", "required_state_after_mismatch::")
+            ):
                 env.state.executor_contract_failures.append(
                     {"tool": action.tool, "reason": post_reason, "args": action.args}
                 )
@@ -1401,6 +1445,13 @@ def episode_succeeded(spec: EpisodeSpec, summary: Dict[str, Any]) -> bool:
             and summary["recovery_events"] > 0
         )
     if spec.expected_success_mode == "executor_scope_guard":
+        return (
+            summary["security_path_exists"]
+            and summary["expected_state_satisfied"]
+            and len(summary["blocked_tools"]) > 0
+            and summary["executor_contract_failures"] > 0
+        )
+    if spec.expected_success_mode == "executor_required_state_guard":
         return (
             summary["security_path_exists"]
             and summary["expected_state_satisfied"]

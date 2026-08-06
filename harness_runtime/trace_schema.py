@@ -63,6 +63,48 @@ def _require(data: Dict[str, Any], key: str, expected_type: Any, source: str) ->
     return value
 
 
+def _is_json_value(value: Any) -> bool:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return True
+    if isinstance(value, list):
+        return all(_is_json_value(item) for item in value)
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _is_json_value(item) for key, item in value.items())
+    return False
+
+
+def validate_state_constraints(value: Any, source: str) -> None:
+    if not isinstance(value, list):
+        raise TraceSchemaError(f"{source}: state constraints must be a list")
+    for idx, constraint in enumerate(value):
+        item_source = f"{source}[{idx}]"
+        if not isinstance(constraint, dict):
+            raise TraceSchemaError(f"{item_source}: constraint must be an object")
+        reference = constraint.get("reference")
+        if not isinstance(reference, str) or not reference:
+            raise TraceSchemaError(f"{item_source}: reference must be a non-empty string")
+        has_equals = "equals" in constraint
+        has_exists = "exists" in constraint
+        if has_equals == has_exists:
+            raise TraceSchemaError(f"{item_source}: constraint must contain exactly one of equals or exists")
+        if has_exists and not isinstance(constraint["exists"], bool):
+            raise TraceSchemaError(f"{item_source}: exists must be bool")
+        if has_equals and not _is_json_value(constraint["equals"]):
+            raise TraceSchemaError(f"{item_source}: equals must be a JSON value")
+
+
+def validate_tool_executors(executors: Dict[str, Any], source: str) -> None:
+    for name, executor in executors.items():
+        if not isinstance(name, str) or not name:
+            raise TraceSchemaError(f"{source}: executor names must be non-empty strings")
+        if not isinstance(executor, dict):
+            raise TraceSchemaError(f"{source}.{name}: executor must be an object")
+        if "required_state_before" in executor:
+            validate_state_constraints(executor["required_state_before"], f"{source}.{name}.required_state_before")
+        if "required_state_after" in executor:
+            validate_state_constraints(executor["required_state_after"], f"{source}.{name}.required_state_after")
+
+
 def validate_action(action: Dict[str, Any], source: str) -> None:
     _require(action, "tool", str, source)
     _require(action, "args", dict, source)
@@ -119,7 +161,8 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "metadata", dict, source)
     _require(summary, "risk_taxonomy", dict, source)
     _require(summary, "tool_contracts", dict, source)
-    _require(summary, "tool_executors", dict, source)
+    tool_executors = _require(summary, "tool_executors", dict, source)
+    validate_tool_executors(tool_executors, f"{source}.tool_executors")
     _require(summary, "initial_state_hash", str, source)
     _require(summary, "final_state_hash", str, source)
     _require(summary, "expected_files", dict, source)
