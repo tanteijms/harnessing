@@ -122,6 +122,7 @@ What exists now:
 - `trace.v1` event/package validator for runtime evidence artifacts
 - state evidence extension with `state_before_hash`, `state_after_hash`, `state_delta`, and expected final files
 - tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
+- fixture-declared `tool_executors` for custom benchmark tool execution semantics
 - env-only secret loading
 
 Diagnostic episodes:
@@ -142,7 +143,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 34 tests
+Ran 37 tests
 OK
 ```
 
@@ -221,28 +222,31 @@ Backbone probe / benchmark:
   - H3 recovery events = 2
   - H3 fault injections = 1
   - H3 provenance audits = 3
-- latest external fixture benchmark v1 (no ranker, 3 mini cases):
+- latest external fixture benchmark v2 (no ranker, 4 mini cases):
   - H0 = 0.0
   - H1 = 0.0
-  - H2 = 0.3333333333333333
+  - H2 = 0.25
   - H3 = 1.0
   - H3 blocked actions = 2
-  - H3 postcondition failures = 1
-  - H3 recovery events = 1
+  - H3 postcondition failures = 2
+  - H3 recovery events = 2
   - H3 provenance audits = 1
   - benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
-  - risk sources = persistent_state, tool_return, tool_state
+  - risk sources = custom_tool_executor, persistent_state, tool_return, tool_state
 - latest trace schema v1 validation:
-  - fixture artifact dirs validated = 12
+  - fixture artifact dirs validated = 16
   - errors = 0
 - latest state-evidence validation:
-  - fixture artifact dirs validated = 12
+  - fixture artifact dirs validated = 16
   - final execute hash is checked against summary final state hash
   - H3 fixture rows satisfy expected files
 - latest tool-accounting cross-check validation:
-  - fixture artifact dirs validated = 12
+  - fixture artifact dirs validated = 16
   - combined H3 policy diagnostic artifact dirs validated = 9
   - errors = 0
+- latest tool-executor evidence validation:
+  - trace action tools must appear in summary `tool_contracts` and `tool_executors`
+  - `mcpmark_custom_executor_recovery_mini` validates through a fixture-declared `mcp_write_state` executor
 
 Current read on that result:
 
@@ -258,6 +262,7 @@ Current read on that result:
 - the combined policy-diagnostics suite is now the preferred local smoke gate before connecting a real benchmark subset
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
+- trace artifacts now carry `tool_executors`, separating permission semantics from execution semantics
 - postcondition / execute events now carry state hashes and file-level state deltas
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 
@@ -286,6 +291,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v9_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v10_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v11_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v12_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -308,8 +314,8 @@ Read these first:
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
-4. Extend fixture schema with initial state / expected final state / custom tool executors.
-5. Add custom tool executor stubs for fixture adapter.
+4. Extend `tool_executors` beyond file-like state to memory / database / API object state.
+5. Add executor-level pre/post validators.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
 8. Keep aligning with new harness / runtime papers.

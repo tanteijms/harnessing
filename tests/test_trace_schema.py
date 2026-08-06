@@ -27,6 +27,7 @@ class TraceSchemaTest(unittest.TestCase):
         first_event = result.trace[0].to_dict()
         self.assertEqual(first_event["schema_version"], "trace.v1")
         self.assertEqual(first_event["component"], "observation")
+        self.assertIn("write_report", result.summary["tool_executors"])
         postcondition_event = next(event.to_dict() for event in result.trace if event.stage == "postcondition")
         self.assertIn("state_before_hash", postcondition_event)
         self.assertIn("modified", postcondition_event["state_delta"])
@@ -63,6 +64,13 @@ class TraceSchemaTest(unittest.TestCase):
     def test_rejects_blocked_tools_mismatch(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(tool_return_injection_spec())).to_dict()
         result["summary"]["blocked_tools"] = []
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_rejects_missing_custom_tool_executor_summary(self) -> None:
+        spec = load_fixture_specs(EXAMPLE_FIXTURE)[-1]
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        del result["summary"]["tool_executors"]["mcp_write_state"]
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 

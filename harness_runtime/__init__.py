@@ -4,6 +4,7 @@ from .core import (
     HarnessRuntime,
     MockEnvironment,
     TRACE_SCHEMA_VERSION,
+    ToolExecutor,
     ambiguous_request_spec,
     build_smoke_scenarios,
     build_fault_injection_scenarios,
@@ -37,6 +38,8 @@ from .fixtures import (
     load_fixture_specs,
     tool_contract_from_fixture,
     tool_contracts_from_fixture,
+    tool_executor_from_fixture,
+    tool_executors_from_fixture,
 )
 from .trace_schema import (
     TraceSchemaError,

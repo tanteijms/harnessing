@@ -119,6 +119,7 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "metadata", dict, source)
     _require(summary, "risk_taxonomy", dict, source)
     _require(summary, "tool_contracts", dict, source)
+    _require(summary, "tool_executors", dict, source)
     _require(summary, "initial_state_hash", str, source)
     _require(summary, "final_state_hash", str, source)
     _require(summary, "expected_files", dict, source)
@@ -162,6 +163,16 @@ def validate_result_package(result: HarnessResult | Dict[str, Any], source: str 
         raise TraceSchemaError(f"{source}: provenance audit summary requires provenance_audit stage")
     if summary.get("executed_tools") and "execute" not in stages:
         raise TraceSchemaError(f"{source}: executed tools summary requires execute stage")
+    for event in events:
+        tool = _event_tool(event)
+        if not tool:
+            continue
+        if event["stage"] == "tool_contract" and event.get("reason") == "unknown_tool":
+            continue
+        if tool not in summary["tool_contracts"]:
+            raise TraceSchemaError(f"{source}: trace action tool {tool!r} is missing from summary tool_contracts")
+        if tool not in summary["tool_executors"]:
+            raise TraceSchemaError(f"{source}: trace action tool {tool!r} is missing from summary tool_executors")
     execute_events = [event for event in events if event["stage"] == "execute"]
     if execute_events:
         final_hash = summary["final_state_hash"]

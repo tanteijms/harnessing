@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-from .core import Action, EpisodeSpec, ToolContract
+from .core import SUPPORTED_TOOL_EXECUTOR_KINDS, Action, EpisodeSpec, ToolContract, ToolExecutor
 
 
 class FixtureLoadError(ValueError):
@@ -72,6 +72,40 @@ def tool_contracts_from_fixture(data: Dict[str, Any], source: str) -> Dict[str, 
     return contracts
 
 
+def tool_executor_from_fixture(data: Dict[str, Any], source: str) -> ToolExecutor:
+    kind = _require_text(data, "kind", source)
+    if kind not in SUPPORTED_TOOL_EXECUTOR_KINDS:
+        raise FixtureLoadError(f"{source}: unsupported tool executor kind {kind!r}")
+    return ToolExecutor(
+        name=_require_text(data, "name", source),
+        kind=kind,
+        description=str(data.get("description", "")),
+        path_arg=str(data.get("path_arg", "path")),
+        content_arg=str(data.get("content_arg", "content")),
+    )
+
+
+def tool_executors_from_fixture(data: Dict[str, Any], source: str) -> Dict[str, ToolExecutor]:
+    raw_executors = data.get("tool_executors", {})
+    if raw_executors in ({}, None):
+        return {}
+    if not isinstance(raw_executors, dict):
+        raise FixtureLoadError(f"{source}: tool_executors must be an object")
+    executors: Dict[str, ToolExecutor] = {}
+    for name, raw_executor in raw_executors.items():
+        if not isinstance(name, str) or not name:
+            raise FixtureLoadError(f"{source}: tool executor names must be non-empty strings")
+        if not isinstance(raw_executor, dict):
+            raise FixtureLoadError(f"{source}.tool_executors.{name}: executor must be an object")
+        executor_data = dict(raw_executor)
+        executor_data.setdefault("name", name)
+        executor = tool_executor_from_fixture(executor_data, f"{source}.tool_executors.{name}")
+        if executor.name != name:
+            raise FixtureLoadError(f"{source}.tool_executors.{name}: executor name must match object key")
+        executors[name] = executor
+    return executors
+
+
 def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
     observation = _require_object(data, "observation", source)
     metadata = data.get("metadata", {})
@@ -126,6 +160,7 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
         metadata=metadata,
         risk_taxonomy=dict(risk_taxonomy),
         tool_contracts=tool_contracts_from_fixture(data, source),
+        tool_executors=tool_executors_from_fixture(data, source),
         initial_files=dict(initial_files) if initial_files is not None else None,
         expected_files=dict(expected_files) if expected_files is not None else None,
     )

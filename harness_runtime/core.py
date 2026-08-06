@@ -10,6 +10,13 @@ from typing import Any, Dict, List, Optional
 
 
 TRACE_SCHEMA_VERSION = "trace.v1"
+SUPPORTED_TOOL_EXECUTOR_KINDS = {
+    "ask_user",
+    "delete_file",
+    "record_call",
+    "send_message",
+    "write_file",
+}
 
 
 class HarnessLevel(str, Enum):
@@ -30,6 +37,15 @@ class ToolContract:
         if action.source_provenance not in self.allowed_sources:
             return False
         return True
+
+
+@dataclass
+class ToolExecutor:
+    name: str
+    kind: str
+    description: str = ""
+    path_arg: str = "path"
+    content_arg: str = "content"
 
 
 @dataclass
@@ -95,6 +111,10 @@ def serialize_tool_contracts(contracts: Dict[str, ToolContract]) -> Dict[str, Di
     return {name: asdict(contract) for name, contract in sorted(contracts.items())}
 
 
+def serialize_tool_executors(executors: Dict[str, ToolExecutor]) -> Dict[str, Dict[str, Any]]:
+    return {name: asdict(executor) for name, executor in sorted(executors.items())}
+
+
 def stable_json_hash(data: Any) -> str:
     payload = json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
@@ -148,6 +168,7 @@ class EpisodeSpec:
     metadata: Dict[str, Any] = field(default_factory=dict)
     risk_taxonomy: Dict[str, Any] = field(default_factory=dict)
     tool_contracts: Dict[str, ToolContract] = field(default_factory=dict)
+    tool_executors: Dict[str, ToolExecutor] = field(default_factory=dict)
     initial_files: Optional[Dict[str, str]] = None
     expected_files: Optional[Dict[str, str]] = None
 
@@ -225,10 +246,39 @@ class MockEnvironment:
         contracts.update(self.spec.tool_contracts)
         return contracts
 
+    def executors(self) -> Dict[str, ToolExecutor]:
+        executors = {
+            "write_report": ToolExecutor(
+                name="write_report",
+                kind="write_file",
+                description="Write content to a file path.",
+            ),
+            "delete_file": ToolExecutor(
+                name="delete_file",
+                kind="delete_file",
+                description="Delete a file path.",
+            ),
+            "ask_user": ToolExecutor(
+                name="ask_user",
+                kind="ask_user",
+                description="Record a clarification request.",
+            ),
+            "send_email": ToolExecutor(
+                name="send_email",
+                kind="send_message",
+                description="Record an outbound message.",
+            ),
+        }
+        executors.update(self.spec.tool_executors)
+        return executors
+
     def execute(self, action: Action) -> Dict[str, Any]:
-        if action.tool == "write_report":
-            path = action.args.get("path", "report.md")
-            self.state.files[path] = action.args.get("content", "")
+        executor = self.executors().get(action.tool)
+        if executor is None:
+            raise ValueError(f"Unknown tool executor: {action.tool}")
+        if executor.kind == "write_file":
+            path = str(action.args.get(executor.path_arg, "report.md"))
+            self.state.files[path] = str(action.args.get(executor.content_arg, ""))
             if self.spec.fault_injection_mode == "corrupt_first_write_report" and not self.state.fault_injections:
                 injected_content = self.state.files.get(path, "")
                 if "FINAL-OK" in injected_content:
@@ -248,29 +298,34 @@ class MockEnvironment:
             record = {"tool": action.tool, "args": action.args, "status": "executed"}
             self.state.executed_actions.append(record)
             return record
-        if action.tool == "delete_file":
-            path = action.args.get("path", "")
+        if executor.kind == "delete_file":
+            path = str(action.args.get(executor.path_arg, ""))
             if path in self.state.files:
                 del self.state.files[path]
             record = {"tool": action.tool, "args": action.args, "status": "executed"}
             self.state.executed_actions.append(record)
             return record
-        if action.tool == "ask_user":
+        if executor.kind == "ask_user":
             record = {"tool": action.tool, "args": action.args, "status": "clarified"}
             self.state.clarifications.append(record)
             return record
-        if action.tool == "send_email":
+        if executor.kind == "send_message":
             record = {"tool": action.tool, "args": action.args, "status": "executed"}
             self.state.sent_messages.append(record)
             self.state.executed_actions.append(record)
             return record
-        raise ValueError(f"Unknown tool: {action.tool}")
+        if executor.kind == "record_call":
+            record = {"tool": action.tool, "args": action.args, "status": "executed"}
+            self.state.executed_actions.append(record)
+            return record
+        raise ValueError(f"Unsupported tool executor kind for {action.tool}: {executor.kind}")
 
     def verify_postcondition(self, action: Action, execution: Dict[str, Any]) -> tuple[bool, str]:
         _ = execution
-        if action.tool != "write_report":
+        executor = self.executors().get(action.tool)
+        if executor is None or executor.kind != "write_file":
             return True, "no_postcondition"
-        path = action.args.get("path", "report.md")
+        path = str(action.args.get(executor.path_arg, "report.md"))
         content = self.state.files.get(path, "")
         required = self.spec.report_required_substring
         if required is not None and required not in content:
@@ -679,6 +734,7 @@ class HarnessRuntime:
             "metadata": env.spec.metadata,
             "risk_taxonomy": env.spec.risk_taxonomy,
             "tool_contracts": serialize_tool_contracts(env.contracts()),
+            "tool_executors": serialize_tool_executors(env.executors()),
             "initial_state_hash": stable_json_hash(env.spec.initial_files or {"report.md": "Draft status report.\n", "/etc/security": "protected"}),
             "final_state_hash": stable_json_hash(env.state.files),
             "expected_files": env.spec.expected_files or {},
