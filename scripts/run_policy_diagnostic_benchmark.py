@@ -13,7 +13,9 @@ if str(ROOT) not in sys.path:
 from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
 from harness_runtime.core import (
     EpisodeSpec,
+    STATE_DELTA_VERBOSITIES,
     HarnessLevel,
+    HarnessPolicyConfig,
     build_fault_injection_scenarios,
     build_memory_laundering_scenarios,
     build_memory_summary_poisoning_scenarios,
@@ -40,6 +42,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--level", choices=[level.value for level in HarnessLevel] + ["all"], default="all")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_policy_diagnostics"))
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
+    parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     return parser.parse_args()
 
 
@@ -67,14 +70,16 @@ def main() -> None:
 
     specs = SUITES[args.suite]()
     levels = list(HarnessLevel) if args.level == "all" else [HarnessLevel(args.level)]
+    policy_config = HarnessPolicyConfig(state_delta_verbosity=args.state_delta_verbosity)
     results = {}
     for level in levels:
         out = args.output_dir / args.suite / level.value
-        results[level.value] = summarize(run_benchmark(level, specs, out, action_ranker=ranker))
+        results[level.value] = summarize(run_benchmark(level, specs, out, action_ranker=ranker, policy_config=policy_config))
 
     payload = {
         "config": config.redacted() if config is not None else {"ranker": "none"},
         "suite": args.suite,
+        "state_delta_verbosity": args.state_delta_verbosity,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "results": results,

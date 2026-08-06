@@ -6,6 +6,7 @@ from pathlib import Path
 
 from harness_runtime.core import (
     HarnessLevel,
+    HarnessPolicyConfig,
     HarnessRuntime,
     MockEnvironment,
     provenance_poisoning_spec,
@@ -91,6 +92,12 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
+    def test_rejects_malformed_summary_state_delta_verbosity(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["state_delta_verbosity"] = "verbose"
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
     def test_records_nested_database_state_delta_details(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
@@ -98,6 +105,30 @@ class TraceSchemaTest(unittest.TestCase):
         content_delta = execute_event["state_delta"]["database"]["details"]["reports"]["details"]["final"]["details"]["content"]
         self.assertEqual(content_delta["before"], "Draft database row without the marker.\n")
         self.assertEqual(content_delta["after"], "DB-OK: database executor wrote verified state.\n")
+
+    def test_compact_state_delta_records_hashes_without_values(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
+        config = HarnessPolicyConfig(state_delta_verbosity="compact")
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec)).to_dict()
+        validate_result_package(result)
+        execute_event = next(event for event in result["trace"] if event["stage"] == "execute")
+        content_delta = execute_event["state_delta"]["database"]["details"]["reports"]["details"]["final"]["details"]["content"]
+        self.assertIn("before_hash", content_delta)
+        self.assertIn("after_hash", content_delta)
+        self.assertNotIn("before", content_delta)
+        self.assertNotIn("after", content_delta)
+
+    def test_hash_only_state_delta_records_namespace_hashes(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
+        config = HarnessPolicyConfig(state_delta_verbosity="hash_only")
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec)).to_dict()
+        validate_result_package(result)
+        execute_event = next(event for event in result["trace"] if event["stage"] == "execute")
+        database_delta = execute_event["state_delta"]["database"]
+        self.assertTrue(database_delta["changed"])
+        self.assertIn("before_hash", database_delta)
+        self.assertIn("after_hash", database_delta)
+        self.assertNotIn("details", database_delta)
 
     def test_records_executor_scope_violation_as_tool_contract_event(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_executor_scope_guard_mini")

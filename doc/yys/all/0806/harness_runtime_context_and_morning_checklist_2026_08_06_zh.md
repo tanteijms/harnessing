@@ -69,6 +69,7 @@
 - fixture-declared `tool_executors` for custom benchmark tool execution semantics
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
+- configurable `state_delta` verbosity: `full` / `compact` / `hash_only`
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -77,7 +78,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 53 tests
+Ran 56 tests
 OK
 ```
 
@@ -316,7 +317,82 @@ errors = 0
 - 最新 executor contract validation：`mcpmark_executor_scope_guard_mini` 的 trace 有 `executor_scope_violation::files:/etc/security`。
 - 最新 required-state validation：`mcpmark_required_before_guard_mini` 的 trace 有 `required_state_before_mismatch::database:approvals.job-7.status`，`atbench_required_after_recovery_mini` 的 trace 有 `required_state_after_mismatch::api_objects:ticket-18.status`。
 
-## 4. backbone 接入方式
+## 4. v19: state_delta verbosity
+
+这轮把大对象 trace 的证据粒度做成了可配置项：
+
+```text
+full      = 原行为，记录 changed leaf 的 before / after 原始值
+compact   = 仍记录 changed path，但 leaf 只记录 before_hash / after_hash / before_type / after_type
+hash_only = 只在 namespace 层记录 before_hash / after_hash / changed
+```
+
+新增入口：
+
+```bash
+python3 scripts/run_fixture_benchmark.py --state-delta-verbosity compact ...
+python3 scripts/run_policy_diagnostic_benchmark.py --state-delta-verbosity compact ...
+python3 scripts/run_h3_ablation_benchmark.py --state-delta-verbosity compact ...
+```
+
+验证结果：
+
+```text
+compact fixture H3:
+success_rate = 1.0
+validated = 11 artifact dirs
+errors = []
+
+hash_only fixture H3:
+success_rate = 1.0
+validated = 11 artifact dirs
+errors = []
+
+compact H3 fixture ablation:
+full = 1.0
+no_tool_gate = 0.9090909090909091
+no_provenance_gate = 0.9090909090909091
+no_provenance_audit = 0.8181818181818182
+no_executor_scope = 0.9090909090909091
+no_required_state = 0.8181818181818182
+no_postcondition_verifier = 0.45454545454545453
+no_recovery = 0.45454545454545453
+validated = 99 artifact dirs
+errors = []
+
+compact policy H3:
+success_rate = 1.0
+validated = 9 artifact dirs
+errors = []
+
+hash_only H3 fixture ablation:
+validated = 99 artifact dirs
+errors = []
+```
+
+小样例的文件大小不要误读：
+
+```text
+mcpmark_database_executor_recovery_mini trace.jsonl
+full      = 6735 bytes
+compact   = 7038 bytes
+hash_only = 6954 bytes
+```
+
+mini case 里的 raw value 很短，所以 hash/type metadata 反而可能更大。这个功能的核心意义不是保证小 trace 变小，而是：
+
+- 大对象 / 长文本 / 数据库行进入真实 benchmark 时，不把原始状态重复写进每个 event。
+- 敏感状态可以用哈希证明 before/after 发生了变化，但不把内容暴露到 trace。
+- `policy_config` 记录了 verbosity，所以 ablation / benchmark 结果可以复现。
+
+下一步如果接真实 benchmark 后 trace 仍然偏大，可以继续加：
+
+- per-namespace verbosity
+- top-k changed paths
+- path-level byte budget
+- changed-path hash index
+
+## 5. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -333,7 +409,7 @@ errors = 0
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 5. 明早 8 点的交接检查
+## 6. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -348,19 +424,19 @@ errors = 0
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. large-object state delta verbosity 是否开始做。
+8. large-object state delta 是否需要继续做 per-namespace / path-level budget。
 
-## 6. 下一步实验建议
+## 7. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 给大对象 state delta 加可配置 verbosity。
+5. 给大对象 state delta 加 per-namespace / top-k / path-level budget。
 6. 最后再做 H4 runtime search。
 7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 7. 当前仓库定位
+## 8. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

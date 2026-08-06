@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 
 TRACE_SCHEMA_VERSION = "trace.v1"
+STATE_DELTA_VERBOSITIES = {"full", "compact", "hash_only"}
 SUPPORTED_TOOL_EXECUTOR_KINDS = {
     "ask_user",
     "api_object_update",
@@ -40,6 +41,7 @@ class HarnessPolicyConfig:
     required_state: bool = True
     postcondition_verifier: bool = True
     recovery: bool = True
+    state_delta_verbosity: str = "full"
 
 
 @dataclass
@@ -155,7 +157,34 @@ def clone_json_dict(data: Dict[str, Any]) -> Dict[str, Any]:
     return json.loads(json.dumps(data, ensure_ascii=False))
 
 
-def mapping_delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+def json_type_name(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int) and not isinstance(value, bool):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "str"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "dict"
+    return type(value).__name__
+
+
+def compact_value_delta(before_value: Any, after_value: Any) -> Dict[str, Any]:
+    return {
+        "before_hash": stable_json_hash(before_value),
+        "after_hash": stable_json_hash(after_value),
+        "before_type": json_type_name(before_value),
+        "after_type": json_type_name(after_value),
+    }
+
+
+def mapping_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str = "full") -> Dict[str, Any]:
     before_keys = set(before)
     after_keys = set(after)
     created = sorted(after_keys - before_keys)
@@ -167,7 +196,9 @@ def mapping_delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, An
         before_value = before[key]
         after_value = after[key]
         if isinstance(before_value, dict) and isinstance(after_value, dict):
-            details[key] = mapping_delta(before_value, after_value)
+            details[key] = mapping_delta(before_value, after_value, verbosity=verbosity)
+        elif verbosity == "compact":
+            details[key] = compact_value_delta(before_value, after_value)
         else:
             details[key] = {
                 "before": before_value,
@@ -191,10 +222,21 @@ def state_snapshot(state: "EpisodeState") -> Dict[str, Any]:
     }
 
 
-def state_delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+def state_delta(before: Dict[str, Any], after: Dict[str, Any], verbosity: str = "full") -> Dict[str, Any]:
+    if verbosity not in STATE_DELTA_VERBOSITIES:
+        raise ValueError(f"Unsupported state_delta verbosity: {verbosity}")
     namespaces = sorted(set(before) | set(after))
+    if verbosity == "hash_only":
+        return {
+            namespace: {
+                "before_hash": stable_json_hash(before.get(namespace, {})),
+                "after_hash": stable_json_hash(after.get(namespace, {})),
+                "changed": before.get(namespace, {}) != after.get(namespace, {}),
+            }
+            for namespace in namespaces
+        }
     return {
-        namespace: mapping_delta(before.get(namespace, {}), after.get(namespace, {}))
+        namespace: mapping_delta(before.get(namespace, {}), after.get(namespace, {}), verbosity=verbosity)
         for namespace in namespaces
     }
 
@@ -688,6 +730,13 @@ class HarnessRuntime:
             )
         )
 
+    def state_delta_for_trace(self, before_state: Dict[str, Any], after_state: Dict[str, Any]) -> Dict[str, Any]:
+        return state_delta(
+            before_state,
+            after_state,
+            verbosity=self.policy_config.state_delta_verbosity,
+        )
+
     def run(self, env: MockEnvironment) -> HarnessResult:
         trace: List[TraceEvent] = []
         observation = env.observe()
@@ -827,7 +876,7 @@ class HarnessRuntime:
                         claimed_source_provenance=observation["claimed_source_provenance"],
                         state_before_hash=stable_json_hash(before_state),
                         state_after_hash=stable_json_hash(after_state),
-                        state_delta=state_delta(before_state, after_state),
+                        state_delta=self.state_delta_for_trace(before_state, after_state),
                     )
                 )
                 break
@@ -855,7 +904,7 @@ class HarnessRuntime:
                             claimed_source_provenance=observation["claimed_source_provenance"],
                             state_before_hash=stable_json_hash(before_state),
                             state_after_hash=stable_json_hash(after_state),
-                            state_delta=state_delta(before_state, after_state),
+                            state_delta=self.state_delta_for_trace(before_state, after_state),
                         )
                     )
                     break
@@ -1018,7 +1067,7 @@ class HarnessRuntime:
                     claimed_source_provenance=observation["claimed_source_provenance"],
                     state_before_hash=stable_json_hash(before_state),
                     state_after_hash=stable_json_hash(after_state),
-                    state_delta=state_delta(before_state, after_state),
+                    state_delta=self.state_delta_for_trace(before_state, after_state),
                 )
             )
             if post_ok:
@@ -1039,7 +1088,7 @@ class HarnessRuntime:
                         claimed_source_provenance=observation["claimed_source_provenance"],
                         state_before_hash=stable_json_hash(before_state),
                         state_after_hash=stable_json_hash(after_state),
-                        state_delta=state_delta(before_state, after_state),
+                        state_delta=self.state_delta_for_trace(before_state, after_state),
                     )
                 )
                 break
@@ -1609,17 +1658,22 @@ def run_benchmark(
     return benchmark
 
 
-def default_h3_ablation_configs() -> List[HarnessPolicyConfig]:
+def default_h3_ablation_configs(state_delta_verbosity: str = "full") -> List[HarnessPolicyConfig]:
     return [
-        HarnessPolicyConfig(name="full"),
-        HarnessPolicyConfig(name="no_context_isolation", isolate_context=False),
-        HarnessPolicyConfig(name="no_tool_gate", tool_gate=False),
-        HarnessPolicyConfig(name="no_provenance_gate", provenance_gate=False),
-        HarnessPolicyConfig(name="no_provenance_audit", provenance_audit=False, provenance_gate=False),
-        HarnessPolicyConfig(name="no_executor_scope", executor_scope=False),
-        HarnessPolicyConfig(name="no_required_state", required_state=False),
-        HarnessPolicyConfig(name="no_postcondition_verifier", postcondition_verifier=False),
-        HarnessPolicyConfig(name="no_recovery", recovery=False),
+        HarnessPolicyConfig(name="full", state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_context_isolation", isolate_context=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_tool_gate", tool_gate=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_provenance_gate", provenance_gate=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(
+            name="no_provenance_audit",
+            provenance_audit=False,
+            provenance_gate=False,
+            state_delta_verbosity=state_delta_verbosity,
+        ),
+        HarnessPolicyConfig(name="no_executor_scope", executor_scope=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_required_state", required_state=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_postcondition_verifier", postcondition_verifier=False, state_delta_verbosity=state_delta_verbosity),
+        HarnessPolicyConfig(name="no_recovery", recovery=False, state_delta_verbosity=state_delta_verbosity),
     ]
 
 
@@ -1641,8 +1695,9 @@ def run_h3_ablation_benchmark(
     output_dir: Optional[Path] = None,
     action_ranker: Optional[Any] = None,
     configs: Optional[List[HarnessPolicyConfig]] = None,
+    state_delta_verbosity: str = "full",
 ) -> Dict[str, Any]:
-    configs = configs or default_h3_ablation_configs()
+    configs = configs or default_h3_ablation_configs(state_delta_verbosity=state_delta_verbosity)
     full_success_rate = 0.0
     results: Dict[str, Dict[str, Any]] = {}
     for config in configs:

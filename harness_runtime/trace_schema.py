@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-from .core import TRACE_SCHEMA_VERSION, HarnessResult
+from .core import STATE_DELTA_VERBOSITIES, TRACE_SCHEMA_VERSION, HarnessResult
 
 
 KNOWN_COMPONENTS = {
@@ -125,6 +125,9 @@ def validate_policy_config(config: Any, source: str) -> None:
     for field in POLICY_CONFIG_BOOL_FIELDS:
         if not isinstance(config.get(field), bool):
             raise TraceSchemaError(f"{source}: policy_config.{field} must be bool")
+    verbosity = config.get("state_delta_verbosity", "full")
+    if not isinstance(verbosity, str) or verbosity not in STATE_DELTA_VERBOSITIES:
+        raise TraceSchemaError(f"{source}: policy_config.state_delta_verbosity must be one of {sorted(STATE_DELTA_VERBOSITIES)}")
 
 
 def validate_action(action: Dict[str, Any], source: str) -> None:

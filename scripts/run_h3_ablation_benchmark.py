@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
 from harness_runtime.core import (
     EpisodeSpec,
+    STATE_DELTA_VERBOSITIES,
     build_fault_injection_scenarios,
     build_memory_laundering_scenarios,
     build_memory_summary_poisoning_scenarios,
@@ -40,6 +41,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_h3_ablation"))
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
+    parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     return parser.parse_args()
 
 
@@ -61,10 +63,16 @@ def main() -> None:
         source = {"suite": args.suite}
         out = args.output_dir / args.suite
 
-    result = run_h3_ablation_benchmark(specs, out, action_ranker=ranker)
+    result = run_h3_ablation_benchmark(
+        specs,
+        out,
+        action_ranker=ranker,
+        state_delta_verbosity=args.state_delta_verbosity,
+    )
     payload = {
         "config": config.redacted() if config is not None else {"ranker": "none"},
         **source,
+        "state_delta_verbosity": args.state_delta_verbosity,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "results": result["results"],
