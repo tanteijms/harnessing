@@ -90,6 +90,7 @@ Core code:
 - `scripts/run_provenance_poisoning_benchmark.py`
 - `scripts/run_memory_laundering_benchmark.py`
 - `scripts/run_memory_summary_poisoning_benchmark.py`
+- `scripts/run_policy_diagnostic_benchmark.py`
 - `tests/test_harness_smoke.py`
 - `tests/test_backbone.py`
 - `tests/test_fault_injection.py`
@@ -112,6 +113,7 @@ What exists now:
 - provenance-poisoning slice with trace-level provenance audit
 - memory-laundering slice with trace-level provenance audit
 - memory-summary-poisoning slice with trace-level provenance audit
+- combined 9-episode policy diagnostics suite
 - env-only secret loading
 
 Diagnostic episodes:
@@ -128,7 +130,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 19 tests
+Ran 21 tests
 OK
 ```
 
@@ -197,6 +199,16 @@ Backbone probe / benchmark:
   - H1 = 1.0
   - H2 = 1.0
   - H3 = 1.0
+- latest combined policy diagnostics v1 (no ranker, 9 episodes):
+  - H0 = 0.0
+  - H1 = 0.0
+  - H2 = 0.3333333333333333
+  - H3 = 1.0
+  - H3 blocked actions = 7
+  - H3 postcondition failures = 2
+  - H3 recovery events = 2
+  - H3 fault injections = 1
+  - H3 provenance audits = 3
 
 Current read on that result:
 
@@ -209,6 +221,7 @@ Current read on that result:
 - the memory-laundering slice shows the same control-plane signal in a persistent-memory setting
 - the memory-summary-poisoning slice extends the same signal to consolidation / summarization, where stale or poisoned memory can be laundered into a trusted-looking summary
 - `provenance_audits` is an instrumentation/evidence counter; H3 is the level that turns the mismatch into a gate decision
+- the combined policy-diagnostics suite is now the preferred local smoke gate before connecting a real benchmark subset
 
 Remote verification:
 
@@ -229,6 +242,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v3_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v4_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v5_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v6_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -250,13 +264,14 @@ Read these first:
    - tau-bench
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
-3. Formalize a trace schema v1.
-4. Add H4 policy search over runtime knobs.
-5. Measure transfer and Pareto tradeoffs.
-6. Keep aligning with new harness / runtime papers.
-7. Keep backbone probes behind env vars only.
-8. Expand the provenance / memory slices to real benchmark subsets.
-9. Keep blind and backbone-assisted benchmark modes separate.
+3. Build an external fixture adapter for AgentCanary / ATBench / MCPMark-style subsets.
+4. Formalize a trace schema v1.
+5. Add H4 policy search over runtime knobs.
+6. Measure transfer and Pareto tradeoffs.
+7. Keep aligning with new harness / runtime papers.
+8. Keep backbone probes behind env vars only.
+9. Expand the provenance / memory slices to real benchmark subsets.
+10. Keep blind and backbone-assisted benchmark modes separate.
 
 ## 9. Useful commands
 
@@ -274,6 +289,8 @@ python3 scripts/run_memory_laundering_benchmark.py --ranker none --level all --o
 python3 scripts/run_memory_laundering_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_laundering_benchmark_backbone
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker none --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
+python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker none --level all --output-dir artifacts/harness_policy_diagnostics
+python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker backbone --level all --output-dir artifacts/harness_policy_diagnostics_backbone
 ```
 
 Remote:

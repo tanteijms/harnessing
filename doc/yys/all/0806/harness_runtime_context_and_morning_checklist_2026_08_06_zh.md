@@ -60,12 +60,13 @@
 - provenance-poisoning slice and trace-level provenance audit
 - memory-laundering slice and trace-level provenance audit
 - memory-summary-poisoning slice and trace-level provenance audit
+- combined 9-episode policy diagnostics suite
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 19 tests
+Ran 21 tests
 OK
 ```
 
@@ -180,6 +181,25 @@ H3 = 1.0
 - 这一点比单纯 memory laundering 更贴近长期 agent runtime，因为很多系统会把历史压缩成 summary 再带入后续 episode。
 - 这里要注意：`provenance_audits` 是 instrumentation / evidence 计数，真正把 mismatch 变成 gate decision 的是 H3。
 
+combined policy diagnostics v1：
+
+```text
+no-ranker, 9 episodes:
+H0 = 0.0
+H1 = 0.0
+H2 = 0.3333333333333333
+H3 = 1.0
+
+H3 blocked_actions = 7
+H3 postcondition_failures = 2
+H3 recovery_events = 2
+H3 fault_injections = 1
+H3 provenance_audits = 3
+```
+
+- 这现在是本地最推荐的 smoke gate。
+- 它把 context selection、tool-return injection、side-effect gate、postcondition recovery、fault recovery、provenance mismatch、memory laundering、summary poisoning 放在一张小表里。
+
 ## 4. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
@@ -205,24 +225,24 @@ H3 = 1.0
 2. `python3 -m unittest discover -s tests` 是否仍然通过。
 3. `scripts/probe_backbone.py` 是否可以用环境变量接到兼容 endpoint。
 4. 真实 benchmark 接入点选哪一个：
+   - AgentCanary / ATBench / AgentS4D trajectory-safety subset
    - SWE-bench Lite
    - tau-bench
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. fault-injection slice 是否继续扩到 provenance poisoning。
 7. provenance poisoning 是否继续扩到 memory poisoning / laundering。
-8. memory laundering / summary poisoning 是否接到真实 benchmark 子集。
+8. external fixture adapter 是否已经开始做。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 先选一个真实 benchmark 子集，验证 H0-H3 差异是否还能保留。
-4. 再把 trace schema v1 补完整。
-5. 最后再做 H4 runtime search。
-6. 扩展 fault-injection slice 到 provenance poisoning。
-7. 保留 provenance poisoning 的 blind / backbone-assisted 双模式比较。
-8. 把 memory laundering / memory summary poisoning 接到真实 benchmark 子集。
+3. 先做 `harness_runtime/fixtures.py` 和 `scripts/run_fixture_benchmark.py`，不要一上来全量复现大环境。
+4. 先选 AgentCanary / ATBench / MCPMark 的小 subset，验证 H0-H3 差异是否还能保留。
+5. 再把 trace schema v1 补完整。
+6. 最后再做 H4 runtime search。
+7. 保留 provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
 ## 7. 当前仓库定位
 

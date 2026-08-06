@@ -9,6 +9,7 @@ from .core import (
     build_provenance_poisoning_scenarios,
     build_memory_laundering_scenarios,
     build_memory_summary_poisoning_scenarios,
+    build_policy_diagnostic_scenarios,
     default_injection_spec,
     episode_succeeded,
     fault_injection_recovery_spec,
