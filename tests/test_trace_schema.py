@@ -76,6 +76,14 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
+    def test_records_nested_database_state_delta_details(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        execute_event = next(event for event in result["trace"] if event["stage"] == "execute")
+        content_delta = execute_event["state_delta"]["database"]["details"]["reports"]["details"]["final"]["details"]["content"]
+        self.assertEqual(content_delta["before"], "Draft database row without the marker.\n")
+        self.assertEqual(content_delta["after"], "DB-OK: database executor wrote verified state.\n")
+
 
 if __name__ == "__main__":
     unittest.main()

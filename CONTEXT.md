@@ -124,6 +124,7 @@ What exists now:
 - tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
 - fixture-declared `tool_executors` for custom benchmark tool execution semantics
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
+- recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - env-only secret loading
 
 Diagnostic episodes:
@@ -144,7 +145,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 39 tests
+Ran 40 tests
 OK
 ```
 
@@ -252,6 +253,10 @@ Backbone probe / benchmark:
   - `agentcanary_memory_executor_recovery_mini` validates memory state
   - `mcpmark_database_executor_recovery_mini` validates database row state
   - `atbench_api_object_executor_recovery_mini` validates API object state
+- latest nested state-delta validation:
+  - fixture artifact dirs validated = 28
+  - combined H3 policy diagnostic artifact dirs validated = 9
+  - `mcpmark_database_executor_recovery_mini` execute trace records `database.reports.final.content` before/after
 
 Current read on that result:
 
@@ -268,7 +273,7 @@ Current read on that result:
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
 - trace artifacts now carry `tool_executors`, separating permission semantics from execution semantics
-- postcondition / execute events now carry full state hashes and namespace-level state deltas for files / memory / database / api_objects
+- postcondition / execute events now carry full state hashes and recursive state deltas for files / memory / database / api_objects
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 
 Remote verification:
@@ -298,6 +303,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v11_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v12_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v13_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v14_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -320,8 +326,8 @@ Read these first:
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
-4. Add row-level / object-field-level state deltas.
-5. Add executor-level pre/post validators.
+4. Add executor-level pre/post validators.
+5. Add configurable state-delta verbosity for larger real benchmark objects.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
 8. Keep aligning with new harness / runtime papers.

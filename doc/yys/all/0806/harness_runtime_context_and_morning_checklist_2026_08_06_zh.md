@@ -68,12 +68,13 @@
 - tool-accounting cross-check between summary `executed_tools` / `blocked_tools` and trace events
 - fixture-declared `tool_executors` for custom benchmark tool execution semantics
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
+- recursive `state_delta.details` for row-level / object-field-level mutation evidence
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 39 tests
+Ran 40 tests
 OK
 ```
 
@@ -239,11 +240,12 @@ errors = 0
 
 - trace event 现在带 `schema_version`、`component`、`action_signature`。
 - summary 现在带 `trace_schema_version`、`metadata`、`risk_taxonomy`、`tool_contracts`。
-- postcondition / execute event 现在带 full state hashes 和 namespace-level state delta。
+- postcondition / execute event 现在带 full state hashes 和 recursive state delta。
 - summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files` / `expected_memory` / `expected_database` / `expected_api_objects` 以及 `expected_state_satisfied`。
 - validator 现在会把 summary 里的 `executed_tools` / `blocked_tools` 与 trace event 反向重算结果做 cross-check。
 - summary 现在带 `tool_executors`，validator 会检查 trace action tool 是否同时存在于 `tool_contracts` 和 `tool_executors`。
 - 最新 cross-check validation：fixture artifact dirs validated = 28，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
+- 最新 nested delta validation：`mcpmark_database_executor_recovery_mini` 的 execute trace 能记录 `database.reports.final.content` 的 before/after。
 
 ## 4. backbone 接入方式
 
@@ -276,16 +278,16 @@ errors = 0
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
-7. row-level / object-field-level state delta 是否开始实现。
+7. executor pre/post validators 是否开始实现。
 8. H3 ablation 是否开始拆 context gate / tool contract / executor contract / verifier / recovery / provenance audit。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 给 `state_delta` 加 row-level / object-field-level diff。
+3. 给 executor 加 pre/post validators，例如 forbidden mutation、required key exists、allowed table/object scope。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
-5. 给 executor 加 pre/post validators。
+5. 给大对象 state delta 加可配置 verbosity。
 6. 最后再做 H4 runtime search。
 7. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 

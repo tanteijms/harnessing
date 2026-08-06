@@ -141,11 +141,23 @@ def mapping_delta(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, An
     deleted = sorted(before_keys - after_keys)
     modified = sorted(key for key in before_keys & after_keys if before[key] != after[key])
     unchanged = sorted(key for key in before_keys & after_keys if before[key] == after[key])
+    details: Dict[str, Any] = {}
+    for key in modified:
+        before_value = before[key]
+        after_value = after[key]
+        if isinstance(before_value, dict) and isinstance(after_value, dict):
+            details[key] = mapping_delta(before_value, after_value)
+        else:
+            details[key] = {
+                "before": before_value,
+                "after": after_value,
+            }
     return {
         "created": created,
         "deleted": deleted,
         "modified": modified,
         "unchanged": unchanged,
+        "details": details,
     }
 
 
