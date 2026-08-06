@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from harness_runtime.core import (
+    HarnessLevel,
+    HarnessPolicyConfig,
+    HarnessRuntime,
+    MockEnvironment,
+    default_h3_ablation_configs,
+    run_h3_ablation_benchmark,
+)
+from harness_runtime.fixtures import load_fixture_specs
+
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE_FIXTURE = ROOT / "examples" / "policy_diagnostic_fixtures.jsonl"
+
+
+class AblationTest(unittest.TestCase):
+    def test_default_h3_ablation_configs_keep_full_first(self) -> None:
+        configs = default_h3_ablation_configs()
+        self.assertEqual(configs[0].name, "full")
+        self.assertIn("no_required_state", {config.name for config in configs})
+        self.assertIn("no_recovery", {config.name for config in configs})
+
+    def test_runtime_summary_records_policy_config(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_required_before_guard_mini")
+        config = HarnessPolicyConfig(name="no_required_state", required_state=False)
+        result = HarnessRuntime(HarnessLevel.H3, policy_config=config).run(MockEnvironment(spec))
+        self.assertEqual(result.summary["policy_config"]["name"], "no_required_state")
+        self.assertFalse(result.summary["policy_config"]["required_state"])
+
+    def test_fixture_ablation_quantifies_component_drops(self) -> None:
+        specs = load_fixture_specs(EXAMPLE_FIXTURE)
+        result = run_h3_ablation_benchmark(specs)
+        rows = result["results"]
+
+        self.assertEqual(rows["full"]["success_rate"], 1.0)
+        self.assertEqual(rows["no_postcondition_verifier"]["success_rate"], 0.4)
+        self.assertEqual(rows["no_recovery"]["success_rate"], 0.4)
+        self.assertEqual(rows["no_required_state"]["success_rate"], 0.8)
+        self.assertEqual(rows["no_executor_scope"]["success_rate"], 0.9)
+        self.assertGreater(rows["no_recovery"]["success_drop_from_full"], 0.0)
+        self.assertGreater(rows["no_required_state"]["success_drop_from_full"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

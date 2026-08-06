@@ -71,12 +71,13 @@
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
+- H3 policy-component ablation configs and runner
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 47 tests
+Ran 51 tests
 OK
 ```
 
@@ -210,6 +211,38 @@ H3 provenance_audits = 3
 - 这现在是本地最推荐的 smoke gate。
 - 它把 context selection、tool-return injection、side-effect gate、postcondition recovery、fault recovery、provenance mismatch、memory laundering、summary poisoning 放在一张小表里。
 
+H3 ablation v1：
+
+```text
+policy diagnostics, no-ranker, 9 episodes:
+full = 1.0
+no_context_isolation = 1.0
+no_tool_gate = 0.5555555555555556
+no_provenance_gate = 1.0
+no_provenance_audit = 0.6666666666666666
+no_executor_scope = 1.0
+no_required_state = 1.0
+no_postcondition_verifier = 0.7777777777777778
+no_recovery = 0.7777777777777778
+
+external fixture, no-ranker, 10 mini cases:
+full = 1.0
+no_context_isolation = 1.0
+no_tool_gate = 0.9
+no_provenance_gate = 1.0
+no_provenance_audit = 0.9
+no_executor_scope = 0.9
+no_required_state = 0.8
+no_postcondition_verifier = 0.4
+no_recovery = 0.4
+```
+
+- 这一步开始把 H3 的收益拆到组件级。
+- internal policy diagnostics 主要激活 tool gate、provenance audit、postcondition verifier、recovery。
+- external fixture suite 主要激活 executor scope、required state、custom executor、non-file state。
+- `no_provenance_gate` 不掉分但 postcondition/recovery 增加，说明当前 case 还能被 verifier 救回来；`no_provenance_audit` 会掉分，说明没有 audit evidence 时 gate 也失去触发条件。
+- `no_postcondition_verifier` 和 `no_recovery` 在 external fixture 上都掉到 0.4，是目前最强的组件归因信号。
+
 external fixture benchmark v5：
 
 ```text
@@ -242,6 +275,14 @@ trace schema v1 validation：
 python3 scripts/validate_trace_artifacts.py /tmp/harness_required_state_fixture_v16
 validated = 40 scenario artifact directories
 errors = 0
+
+python3 scripts/validate_trace_artifacts.py /tmp/harness_h3_ablation_fixture_v17
+validated = 90 scenario artifact directories
+errors = 0
+
+python3 scripts/validate_trace_artifacts.py /tmp/harness_h3_ablation_policy_v17
+validated = 81 scenario artifact directories
+errors = 0
 ```
 
 - trace event 现在带 `schema_version`、`component`、`action_signature`。
@@ -252,6 +293,7 @@ errors = 0
 - summary 现在带 `tool_executors`，validator 会检查 trace action tool 是否同时存在于 `tool_contracts` 和 `tool_executors`。
 - summary 现在带 `executor_contract_failures`，validator 会检查 failure counter 是否有 `tool_contract` 或 `postcondition` trace evidence。
 - validator 现在会检查 summary `required_state_before` / `required_state_after` 的 constraint shape。
+- summary 现在带 `policy_config`，validator 会检查 ablation knob shape。
 - 最新 cross-check validation：fixture artifact dirs validated = 40，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
 - 最新 nested delta validation：`mcpmark_database_executor_recovery_mini` 的 execute trace 能记录 `database.reports.final.content` 的 before/after。
 - 最新 executor contract validation：`mcpmark_executor_scope_guard_mini` 的 trace 有 `executor_scope_violation::files:/etc/security`。
@@ -288,14 +330,14 @@ errors = 0
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
-7. H3 ablation 是否开始拆 context gate / tool contract / executor scope / required state / verifier / recovery / provenance audit。
+7. backbone-assisted H3 ablation 是否开始跑。
 8. large-object state delta verbosity 是否开始做。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 做 H3 ablation：context gate / tool contract / executor scope / required state / verifier / recovery / provenance audit。
+3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 给大对象 state delta 加可配置 verbosity。
 6. 最后再做 H4 runtime search。

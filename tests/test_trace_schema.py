@@ -85,6 +85,12 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(TraceSchemaError):
             validate_result_package(result)
 
+    def test_rejects_malformed_summary_policy_config(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["recovery"] = "yes"
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
     def test_records_nested_database_state_delta_details(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()

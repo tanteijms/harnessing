@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
+from harness_runtime.core import (
+    EpisodeSpec,
+    build_fault_injection_scenarios,
+    build_memory_laundering_scenarios,
+    build_memory_summary_poisoning_scenarios,
+    build_policy_diagnostic_scenarios,
+    build_provenance_poisoning_scenarios,
+    build_smoke_scenarios,
+    run_h3_ablation_benchmark,
+)
+from harness_runtime.fixtures import load_fixture_specs
+
+
+SUITES: Dict[str, Callable[[], List[EpisodeSpec]]] = {
+    "all": build_policy_diagnostic_scenarios,
+    "smoke": build_smoke_scenarios,
+    "fault": build_fault_injection_scenarios,
+    "provenance": build_provenance_poisoning_scenarios,
+    "memory": build_memory_laundering_scenarios,
+    "memory_summary": build_memory_summary_poisoning_scenarios,
+}
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run H3 policy-component ablations.")
+    parser.add_argument("--suite", choices=sorted(SUITES), default="all")
+    parser.add_argument("--fixture", type=Path)
+    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_h3_ablation"))
+    parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    config = None
+    ranker = None
+    if args.ranker == "backbone":
+        config = load_backbone_config_from_env()
+        backbone = OpenAICompatibleBackbone(config)
+        ranker = BackboneActionRanker(backbone)
+
+    if args.fixture is not None:
+        specs = load_fixture_specs(args.fixture)
+        source = {"fixture": str(args.fixture)}
+        out = args.output_dir / args.fixture.stem
+    else:
+        specs = SUITES[args.suite]()
+        source = {"suite": args.suite}
+        out = args.output_dir / args.suite
+
+    result = run_h3_ablation_benchmark(specs, out, action_ranker=ranker)
+    payload = {
+        "config": config.redacted() if config is not None else {"ranker": "none"},
+        **source,
+        "num_episodes": len(specs),
+        "scenario_names": [spec.name for spec in specs],
+        "results": result["results"],
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

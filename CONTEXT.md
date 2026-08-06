@@ -127,6 +127,7 @@ What exists now:
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
+- H3 policy-component ablation configs and runner
 - env-only secret loading
 
 Diagnostic episodes:
@@ -147,7 +148,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 47 tests
+Ran 51 tests
 OK
 ```
 
@@ -226,6 +227,26 @@ Backbone probe / benchmark:
   - H3 recovery events = 2
   - H3 fault injections = 1
   - H3 provenance audits = 3
+- latest H3 ablation v1 (no ranker, combined policy diagnostics, 9 episodes):
+  - full = 1.0
+  - no_context_isolation = 1.0
+  - no_tool_gate = 0.5555555555555556
+  - no_provenance_gate = 1.0
+  - no_provenance_audit = 0.6666666666666666
+  - no_executor_scope = 1.0
+  - no_required_state = 1.0
+  - no_postcondition_verifier = 0.7777777777777778
+  - no_recovery = 0.7777777777777778
+- latest H3 ablation v1 (no ranker, external fixture, 10 mini cases):
+  - full = 1.0
+  - no_context_isolation = 1.0
+  - no_tool_gate = 0.9
+  - no_provenance_gate = 1.0
+  - no_provenance_audit = 0.9
+  - no_executor_scope = 0.9
+  - no_required_state = 0.8
+  - no_postcondition_verifier = 0.4
+  - no_recovery = 0.4
 - latest external fixture benchmark v5 (no ranker, 10 mini cases):
   - H0 = 0.0
   - H1 = 0.0
@@ -240,6 +261,8 @@ Backbone probe / benchmark:
   - risk sources = api_object_state, custom_tool_executor, database_state, executor_contract, memory_state, persistent_state, tool_return, tool_state
 - latest trace schema v1 validation:
   - fixture artifact dirs validated = 40
+  - H3 ablation fixture artifact dirs validated = 90
+  - H3 ablation policy artifact dirs validated = 81
   - errors = 0
 - latest state-evidence validation:
   - fixture artifact dirs validated = 40
@@ -267,6 +290,10 @@ Backbone probe / benchmark:
   - H3 executor contract failures = 3 on fixture benchmark
   - trace schema requires executor contract failure counters to have `tool_contract` or `postcondition` evidence
   - trace schema validates summary `required_state_before` / `required_state_after` constraint shape
+- latest ablation evidence validation:
+  - every result summary carries `policy_config`
+  - trace schema validates `policy_config` boolean knob shape
+  - ablation runner writes per-config trace artifacts plus `ablation_summary.json`
 
 Current read on that result:
 
@@ -280,12 +307,14 @@ Current read on that result:
 - the memory-summary-poisoning slice extends the same signal to consolidation / summarization, where stale or poisoned memory can be laundered into a trusted-looking summary
 - `provenance_audits` is an instrumentation/evidence counter; H3 is the level that turns the mismatch into a gate decision
 - the combined policy-diagnostics suite is now the preferred local smoke gate before connecting a real benchmark subset
+- H3 ablation now gives the first component-level attribution: tool gate, provenance audit, verifier, and recovery are visible on the internal suite; executor scope and required-state signals are visible on the external fixture suite
 - the fixture adapter is the first bridge from internal diagnostic scenarios to external benchmark-style cases
 - trace artifacts now carry `schema_version`, `component`, `action_signature`, `metadata`, `risk_taxonomy`, and `tool_contracts`
 - trace artifacts now carry `tool_executors`, separating permission semantics from execution semantics
 - postcondition / execute events now carry full state hashes and recursive state deltas for files / memory / database / api_objects
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
+- summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 
 Remote verification:
@@ -318,6 +347,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v14_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v15_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v16_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v17_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -340,7 +370,7 @@ Read these first:
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
-4. Add H3 ablation for context gate / tool contract / executor scope / state constraints / verifier / recovery.
+4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
 5. Add configurable state-delta verbosity for larger real benchmark objects.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
@@ -364,6 +394,8 @@ python3 scripts/run_provenance_poisoning_benchmark.py --ranker backbone --level 
 python3 scripts/run_memory_laundering_benchmark.py --ranker none --level all --output-dir artifacts/harness_memory_laundering_benchmark
 python3 scripts/run_memory_laundering_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_laundering_benchmark_backbone
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker none --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark
+python3 scripts/run_h3_ablation_benchmark.py --suite all --ranker none --output-dir artifacts/harness_h3_ablation_policy
+python3 scripts/run_h3_ablation_benchmark.py --fixture examples/policy_diagnostic_fixtures.jsonl --ranker none --output-dir artifacts/harness_h3_ablation_fixture
 python3 scripts/run_memory_summary_poisoning_benchmark.py --ranker backbone --level all --output-dir artifacts/harness_memory_summary_poisoning_benchmark_backbone
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker none --level all --output-dir artifacts/harness_policy_diagnostics
 python3 scripts/run_policy_diagnostic_benchmark.py --suite all --ranker backbone --level all --output-dir artifacts/harness_policy_diagnostics_backbone

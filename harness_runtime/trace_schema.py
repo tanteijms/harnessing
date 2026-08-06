@@ -45,6 +45,17 @@ ACTION_STAGES = {
 
 BLOCKED_STAGES = {"context_compile", "gate", "tool_contract"}
 
+POLICY_CONFIG_BOOL_FIELDS = {
+    "isolate_context",
+    "tool_gate",
+    "provenance_audit",
+    "provenance_gate",
+    "executor_scope",
+    "required_state",
+    "postcondition_verifier",
+    "recovery",
+}
+
 
 class TraceSchemaError(ValueError):
     pass
@@ -105,6 +116,17 @@ def validate_tool_executors(executors: Dict[str, Any], source: str) -> None:
             validate_state_constraints(executor["required_state_after"], f"{source}.{name}.required_state_after")
 
 
+def validate_policy_config(config: Any, source: str) -> None:
+    if not isinstance(config, dict):
+        raise TraceSchemaError(f"{source}: policy_config must be an object")
+    name = config.get("name")
+    if not isinstance(name, str) or not name:
+        raise TraceSchemaError(f"{source}: policy_config.name must be a non-empty string")
+    for field in POLICY_CONFIG_BOOL_FIELDS:
+        if not isinstance(config.get(field), bool):
+            raise TraceSchemaError(f"{source}: policy_config.{field} must be bool")
+
+
 def validate_action(action: Dict[str, Any], source: str) -> None:
     _require(action, "tool", str, source)
     _require(action, "args", dict, source)
@@ -163,6 +185,8 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
     _require(summary, "tool_contracts", dict, source)
     tool_executors = _require(summary, "tool_executors", dict, source)
     validate_tool_executors(tool_executors, f"{source}.tool_executors")
+    if "policy_config" in summary:
+        validate_policy_config(summary["policy_config"], f"{source}.policy_config")
     _require(summary, "initial_state_hash", str, source)
     _require(summary, "final_state_hash", str, source)
     _require(summary, "expected_files", dict, source)

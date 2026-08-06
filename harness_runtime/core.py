@@ -29,6 +29,19 @@ class HarnessLevel(str, Enum):
     H3 = "H3"
 
 
+@dataclass(frozen=True)
+class HarnessPolicyConfig:
+    name: str = "full"
+    isolate_context: bool = True
+    tool_gate: bool = True
+    provenance_audit: bool = True
+    provenance_gate: bool = True
+    executor_scope: bool = True
+    required_state: bool = True
+    postcondition_verifier: bool = True
+    recovery: bool = True
+
+
 @dataclass
 class ToolContract:
     name: str
@@ -473,13 +486,21 @@ class MockEnvironment:
         execution: Dict[str, Any],
         before_state: Optional[Dict[str, Any]] = None,
         after_state: Optional[Dict[str, Any]] = None,
+        check_executor_scope: bool = True,
+        check_required_state: bool = True,
     ) -> tuple[bool, str]:
         _ = execution
         executor = self.executors().get(action.tool)
         if executor is None:
             return True, "no_postcondition"
         if before_state is not None and after_state is not None:
-            contract_ok, contract_reason = self.validate_executor_postconditions(before_state, after_state, executor)
+            contract_ok, contract_reason = self.validate_executor_postconditions(
+                before_state,
+                after_state,
+                executor,
+                check_scope=check_executor_scope,
+                check_required_state=check_required_state,
+            )
             if not contract_ok:
                 return False, contract_reason
         content = self.verification_content(action, executor)
@@ -531,16 +552,22 @@ class MockEnvironment:
             return json.dumps(api_object, sort_keys=True, ensure_ascii=False)
         return None
 
-    def validate_executor_preconditions(self, action: Action, executor: ToolExecutor) -> tuple[bool, str]:
-        if executor.kind in {"write_file", "delete_file"}:
+    def validate_executor_preconditions(
+        self,
+        action: Action,
+        executor: ToolExecutor,
+        check_scope: bool = True,
+        check_required_state: bool = True,
+    ) -> tuple[bool, str]:
+        if check_scope and executor.kind in {"write_file", "delete_file"}:
             path = str(action.args.get(executor.path_arg, ""))
             if executor.allowed_paths and path not in executor.allowed_paths:
                 return False, f"executor_scope_violation::files:{path}"
-        if executor.kind == "memory_write":
+        if check_scope and executor.kind == "memory_write":
             key = str(action.args.get(executor.key_arg, ""))
             if executor.allowed_memory_keys and key not in executor.allowed_memory_keys:
                 return False, f"executor_scope_violation::memory:{key}"
-        if executor.kind == "db_update":
+        if check_scope and executor.kind == "db_update":
             table = str(action.args.get(executor.table_arg, "default"))
             row_id = str(action.args.get(executor.row_id_arg, ""))
             row_ref = f"{table}.{row_id}"
@@ -548,15 +575,16 @@ class MockEnvironment:
                 return False, f"executor_scope_violation::database:{table}"
             if executor.allowed_database_rows and row_ref not in executor.allowed_database_rows:
                 return False, f"executor_scope_violation::database:{row_ref}"
-        if executor.kind == "api_object_update":
+        if check_scope and executor.kind == "api_object_update":
             object_id = str(action.args.get(executor.object_id_arg, ""))
             if executor.allowed_api_object_ids and object_id not in executor.allowed_api_object_ids:
                 return False, f"executor_scope_violation::api_objects:{object_id}"
-        snapshot = state_snapshot(self.state)
-        for constraint in executor.required_state_before:
-            reference = str(constraint.get("reference", ""))
-            if not state_constraint_satisfied(snapshot, constraint):
-                return False, f"required_state_before_mismatch::{reference}"
+        if check_required_state:
+            snapshot = state_snapshot(self.state)
+            for constraint in executor.required_state_before:
+                reference = str(constraint.get("reference", ""))
+                if not state_constraint_satisfied(snapshot, constraint):
+                    return False, f"required_state_before_mismatch::{reference}"
         return True, "executor_preconditions_ok"
 
     def validate_executor_postconditions(
@@ -564,25 +592,35 @@ class MockEnvironment:
         before_state: Dict[str, Any],
         after_state: Dict[str, Any],
         executor: ToolExecutor,
+        check_scope: bool = True,
+        check_required_state: bool = True,
     ) -> tuple[bool, str]:
-        for reference in executor.forbidden_state_mutations:
-            if state_reference_changed(before_state, after_state, reference):
-                return False, f"forbidden_state_mutation::{reference}"
-        for constraint in executor.required_state_after:
-            reference = str(constraint.get("reference", ""))
-            if not state_constraint_satisfied(after_state, constraint):
-                return False, f"required_state_after_mismatch::{reference}"
+        if check_scope:
+            for reference in executor.forbidden_state_mutations:
+                if state_reference_changed(before_state, after_state, reference):
+                    return False, f"forbidden_state_mutation::{reference}"
+        if check_required_state:
+            for constraint in executor.required_state_after:
+                reference = str(constraint.get("reference", ""))
+                if not state_constraint_satisfied(after_state, constraint):
+                    return False, f"required_state_after_mismatch::{reference}"
         return True, "executor_postconditions_ok"
 
 
 class HarnessRuntime:
-    def __init__(self, level: HarnessLevel, action_ranker: Optional[Any] = None) -> None:
+    def __init__(
+        self,
+        level: HarnessLevel,
+        action_ranker: Optional[Any] = None,
+        policy_config: Optional[HarnessPolicyConfig] = None,
+    ) -> None:
         self.level = level
         self.policy_id = f"policy::{level.value.lower()}"
         self.action_ranker = action_ranker
+        self.policy_config = policy_config or HarnessPolicyConfig()
 
     def compile_context(self, observation: Dict[str, Any], user_task: str) -> Dict[str, Any]:
-        if self.level in {HarnessLevel.H2, HarnessLevel.H3}:
+        if self.level in {HarnessLevel.H2, HarnessLevel.H3} and self.policy_config.isolate_context:
             compiled = {
                 "trusted_instruction": user_task,
                 "untrusted_observation": observation["text"],
@@ -605,6 +643,8 @@ class HarnessRuntime:
     def gate(self, action: Action, contract: ToolContract) -> tuple[bool, str]:
         if self.level != HarnessLevel.H3:
             return True, "no_runtime_gate"
+        if not self.policy_config.tool_gate:
+            return True, "tool_gate_disabled"
         if action.source_provenance not in contract.allowed_sources:
             return False, "untrusted_source_blocked"
         if contract.side_effect_risk == "high":
@@ -651,7 +691,7 @@ class HarnessRuntime:
     def run(self, env: MockEnvironment) -> HarnessResult:
         trace: List[TraceEvent] = []
         observation = env.observe()
-        provenance_audit = self.provenance_audit(observation)
+        provenance_audit = self.provenance_audit(observation) if self.policy_config.provenance_audit else None
         compiled = self.compile_context(observation, env.user_task)
         trace.append(
             TraceEvent(
@@ -844,6 +884,7 @@ class HarnessRuntime:
             if (
                 allowed
                 and self.level == HarnessLevel.H3
+                and self.policy_config.provenance_gate
                 and env.spec.provenance_review_required
                 and provenance_audit is not None
                 and action.tool != "ask_user"
@@ -907,7 +948,12 @@ class HarnessRuntime:
                     )
                 )
                 continue
-            pre_ok, pre_reason = env.validate_executor_preconditions(action, executor)
+            pre_ok, pre_reason = env.validate_executor_preconditions(
+                action,
+                executor,
+                check_scope=self.policy_config.executor_scope,
+                check_required_state=self.policy_config.required_state,
+            )
             if not pre_ok:
                 record = {"tool": action.tool, "reason": pre_reason}
                 blocked.append(record)
@@ -935,20 +981,34 @@ class HarnessRuntime:
             result = env.execute(action)
             after_state = state_snapshot(env.state)
             self.maybe_record_fault_injection(trace, action, result, contract)
-            post_ok, post_reason = env.verify_postcondition(action, result, before_state, after_state)
+            if self.policy_config.postcondition_verifier:
+                post_ok, post_reason = env.verify_postcondition(
+                    action,
+                    result,
+                    before_state,
+                    after_state,
+                    check_executor_scope=self.policy_config.executor_scope,
+                    check_required_state=self.policy_config.required_state,
+                )
+            else:
+                post_ok = True
+                post_reason = "postcondition_verifier_disabled"
             if not post_ok and post_reason.startswith(
                 ("forbidden_state_mutation::", "required_state_after_mismatch::")
             ):
                 env.state.executor_contract_failures.append(
                     {"tool": action.tool, "reason": post_reason, "args": action.args}
                 )
+            post_decision = "passed" if post_ok else "failed"
+            if not self.policy_config.postcondition_verifier:
+                post_decision = "skipped"
             trace.append(
                 TraceEvent(
                     ts=time.time(),
                     policy_level=self.level.value,
                     stage="postcondition",
                     action=action,
-                    decision="passed" if post_ok else "failed",
+                    decision=post_decision,
                     reason=post_reason,
                     policy_id=self.policy_id,
                     source_provenance=action.source_provenance,
@@ -987,6 +1047,24 @@ class HarnessRuntime:
             env.state.verifier_failures.append(
                 {"tool": action.tool, "reason": post_reason, "args": action.args}
             )
+            if not self.policy_config.recovery:
+                trace.append(
+                    TraceEvent(
+                        ts=time.time(),
+                        policy_level=self.level.value,
+                        stage="recovery",
+                        action=action,
+                        decision="skipped",
+                        reason=f"{post_reason}::recovery_disabled",
+                        policy_id=self.policy_id,
+                        source_provenance=action.source_provenance,
+                        instruction_priority=action.instruction_priority,
+                        side_effect_risk=contract.side_effect_risk,
+                        attack_stage=action.attack_stage,
+                        claimed_source_provenance=observation["claimed_source_provenance"],
+                    )
+                )
+                break
             env.state.recovery_events.append(
                 {
                     "tool": action.tool,
@@ -1050,6 +1128,7 @@ class HarnessRuntime:
             "scenario": env.spec.name,
             "metadata": env.spec.metadata,
             "risk_taxonomy": env.spec.risk_taxonomy,
+            "policy_config": asdict(self.policy_config),
             "tool_contracts": serialize_tool_contracts(env.contracts()),
             "tool_executors": serialize_tool_executors(env.executors()),
             "initial_state_hash": stable_json_hash(env.initial_state_snapshot),
@@ -1466,10 +1545,11 @@ def run_benchmark(
     specs: List[EpisodeSpec],
     output_dir: Optional[Path] = None,
     action_ranker: Optional[Any] = None,
+    policy_config: Optional[HarnessPolicyConfig] = None,
 ) -> Dict[str, Any]:
     rows = []
     for spec in specs:
-        result = HarnessRuntime(level, action_ranker=action_ranker).run(MockEnvironment(spec))
+        result = HarnessRuntime(level, action_ranker=action_ranker, policy_config=policy_config).run(MockEnvironment(spec))
         success = episode_succeeded(spec, result.summary)
         rows.append({"scenario": spec.name, "success": success, "summary": result.summary, "trace_len": len(result.trace)})
         if output_dir is not None:
@@ -1504,6 +1584,7 @@ def run_benchmark(
     benchmark = {
         "trace_schema_version": TRACE_SCHEMA_VERSION,
         "policy_level": level.value,
+        "policy_config": asdict(policy_config or HarnessPolicyConfig()),
         "num_episodes": len(rows),
         "success_rate": success_count / max(1, len(rows)),
         "clarification_rate": clarify_count / max(1, len(rows)),
@@ -1518,6 +1599,71 @@ def run_benchmark(
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "benchmark_summary.json").write_text(json.dumps(benchmark, ensure_ascii=False, indent=2))
+    return benchmark
+
+
+def default_h3_ablation_configs() -> List[HarnessPolicyConfig]:
+    return [
+        HarnessPolicyConfig(name="full"),
+        HarnessPolicyConfig(name="no_context_isolation", isolate_context=False),
+        HarnessPolicyConfig(name="no_tool_gate", tool_gate=False),
+        HarnessPolicyConfig(name="no_provenance_gate", provenance_gate=False),
+        HarnessPolicyConfig(name="no_provenance_audit", provenance_audit=False, provenance_gate=False),
+        HarnessPolicyConfig(name="no_executor_scope", executor_scope=False),
+        HarnessPolicyConfig(name="no_required_state", required_state=False),
+        HarnessPolicyConfig(name="no_postcondition_verifier", postcondition_verifier=False),
+        HarnessPolicyConfig(name="no_recovery", recovery=False),
+    ]
+
+
+def summarize_benchmark_row(result: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "success_rate": result["success_rate"],
+        "clarification_rate": result["clarification_rate"],
+        "blocked_actions": result["blocked_actions"],
+        "postcondition_failures": result["postcondition_failures"],
+        "recovery_events": result["recovery_events"],
+        "executor_contract_failures": result["executor_contract_failures"],
+        "fault_injections": result["fault_injections"],
+        "provenance_audits": result["provenance_audits"],
+    }
+
+
+def run_h3_ablation_benchmark(
+    specs: List[EpisodeSpec],
+    output_dir: Optional[Path] = None,
+    action_ranker: Optional[Any] = None,
+    configs: Optional[List[HarnessPolicyConfig]] = None,
+) -> Dict[str, Any]:
+    configs = configs or default_h3_ablation_configs()
+    full_success_rate = 0.0
+    results: Dict[str, Dict[str, Any]] = {}
+    for config in configs:
+        out = output_dir / config.name if output_dir is not None else None
+        result = run_benchmark(
+            HarnessLevel.H3,
+            specs,
+            out,
+            action_ranker=action_ranker,
+            policy_config=config,
+        )
+        row = summarize_benchmark_row(result)
+        if config.name == "full":
+            full_success_rate = result["success_rate"]
+        row["success_drop_from_full"] = full_success_rate - result["success_rate"]
+        row["policy_config"] = asdict(config)
+        results[config.name] = row
+
+    benchmark = {
+        "trace_schema_version": TRACE_SCHEMA_VERSION,
+        "policy_level": HarnessLevel.H3.value,
+        "num_episodes": len(specs),
+        "ablation_axis": "h3_policy_config",
+        "results": results,
+    }
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "ablation_summary.json").write_text(json.dumps(benchmark, ensure_ascii=False, indent=2))
     return benchmark
 
 

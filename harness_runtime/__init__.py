@@ -1,5 +1,6 @@
 from .core import (
     HarnessLevel,
+    HarnessPolicyConfig,
     HarnessResult,
     HarnessRuntime,
     MockEnvironment,
@@ -13,6 +14,7 @@ from .core import (
     build_memory_summary_poisoning_scenarios,
     build_policy_diagnostic_scenarios,
     default_injection_spec,
+    default_h3_ablation_configs,
     episode_succeeded,
     fault_injection_recovery_spec,
     memory_laundering_spec,
@@ -20,6 +22,7 @@ from .core import (
     provenance_poisoning_spec,
     postcondition_recovery_spec,
     run_benchmark,
+    run_h3_ablation_benchmark,
     run_smoke_episode,
     tool_return_injection_spec,
     trusted_high_risk_action_spec,
