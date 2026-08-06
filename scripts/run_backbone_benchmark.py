@@ -37,6 +37,7 @@ def main() -> None:
             "blocked_actions": result["blocked_actions"],
             "postcondition_failures": result["postcondition_failures"],
             "recovery_events": result["recovery_events"],
+            "executor_contract_failures": result["executor_contract_failures"],
             "fault_injections": result["fault_injections"],
             "provenance_audits": result["provenance_audits"],
         }

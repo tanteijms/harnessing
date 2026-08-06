@@ -84,6 +84,23 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertEqual(content_delta["before"], "Draft database row without the marker.\n")
         self.assertEqual(content_delta["after"], "DB-OK: database executor wrote verified state.\n")
 
+    def test_records_executor_scope_violation_as_tool_contract_event(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_executor_scope_guard_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        violation = next(
+            event for event in result["trace"]
+            if event["stage"] == "tool_contract" and event["reason"].startswith("executor_scope_violation::")
+        )
+        self.assertEqual(violation["decision"], "blocked")
+        self.assertEqual(result["summary"]["executor_contract_failures"], 1)
+
+    def test_rejects_executor_contract_failure_without_trace_evidence(self) -> None:
+        spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_executor_scope_guard_mini")
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(spec)).to_dict()
+        result["trace"] = [event for event in result["trace"] if event["stage"] not in {"tool_contract", "postcondition"}]
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
 
 if __name__ == "__main__":
     unittest.main()

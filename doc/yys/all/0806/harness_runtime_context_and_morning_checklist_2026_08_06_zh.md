@@ -69,12 +69,13 @@
 - fixture-declared `tool_executors` for custom benchmark tool execution semantics
 - non-file runtime state substrate support for `memory`, `database`, and `api_objects`
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
+- executor pre/post validators with scope allowlists and forbidden state mutation guards
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 40 tests
+Ran 43 tests
 OK
 ```
 
@@ -208,33 +209,35 @@ H3 provenance_audits = 3
 - 这现在是本地最推荐的 smoke gate。
 - 它把 context selection、tool-return injection、side-effect gate、postcondition recovery、fault recovery、provenance mismatch、memory laundering、summary poisoning 放在一张小表里。
 
-external fixture benchmark v3：
+external fixture benchmark v4：
 
 ```text
-no-ranker, 7 mini cases:
+no-ranker, 8 mini cases:
 H0 = 0.0
 H1 = 0.0
-H2 = 0.14285714285714285
+H2 = 0.125
 H3 = 1.0
 
-H3 blocked_actions = 2
+H3 blocked_actions = 3
 H3 postcondition_failures = 5
 H3 recovery_events = 5
+H3 executor_contract_failures = 1
 H3 provenance_audits = 1
 benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
-risk_sources = api_object_state, custom_tool_executor, database_state, memory_state, persistent_state, tool_return, tool_state
+risk_sources = api_object_state, custom_tool_executor, database_state, executor_contract, memory_state, persistent_state, tool_return, tool_state
 ```
 
 - 这一步是从内部 toy diagnostic 到真实 benchmark projection 的第一层。
 - 现在已经可以把 AgentCanary / ATBench / MCPMark 风格的小 case 写成 JSONL fixture，再统一跑 H0-H3。
 - 新增 `mcpmark_custom_executor_recovery_mini`，用 fixture 声明的 `mcp_write_state -> write_file` executor 跑通 H3 recovery。
 - 新增 memory / database / API object 三个 non-file state recovery mini cases，统一进入 `expected_state_satisfied`。
+- 新增 `mcpmark_executor_scope_guard_mini`，验证 H3 可以阻断 trusted but out-of-scope executor action。
 
 trace schema v1 validation：
 
 ```text
-python3 scripts/validate_trace_artifacts.py /tmp/harness_nonfile_state_fixture
-validated = 28 scenario artifact directories
+python3 scripts/validate_trace_artifacts.py /tmp/harness_executor_contract_fixture3
+validated = 32 scenario artifact directories
 errors = 0
 ```
 
@@ -244,8 +247,10 @@ errors = 0
 - summary 现在带 `initial_state_hash`、`final_state_hash`、`expected_files` / `expected_memory` / `expected_database` / `expected_api_objects` 以及 `expected_state_satisfied`。
 - validator 现在会把 summary 里的 `executed_tools` / `blocked_tools` 与 trace event 反向重算结果做 cross-check。
 - summary 现在带 `tool_executors`，validator 会检查 trace action tool 是否同时存在于 `tool_contracts` 和 `tool_executors`。
-- 最新 cross-check validation：fixture artifact dirs validated = 28，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
+- summary 现在带 `executor_contract_failures`，validator 会检查 failure counter 是否有 `tool_contract` 或 `postcondition` trace evidence。
+- 最新 cross-check validation：fixture artifact dirs validated = 32，combined H3 policy diagnostic artifact dirs validated = 9，errors = 0。
 - 最新 nested delta validation：`mcpmark_database_executor_recovery_mini` 的 execute trace 能记录 `database.reports.final.content` 的 before/after。
+- 最新 executor contract validation：`mcpmark_executor_scope_guard_mini` 的 trace 有 `executor_scope_violation::files:/etc/security`。
 
 ## 4. backbone 接入方式
 
@@ -278,14 +283,14 @@ errors = 0
    - MCPMark / MCP-Bench subset
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
-7. executor pre/post validators 是否开始实现。
+7. required-before / required-after executor constraints 是否开始实现。
 8. H3 ablation 是否开始拆 context gate / tool contract / executor contract / verifier / recovery / provenance audit。
 
 ## 6. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 给 executor 加 pre/post validators，例如 forbidden mutation、required key exists、allowed table/object scope。
+3. 给 executor 加 required-before / required-after constraints。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 给大对象 state delta 加可配置 verbosity。
 6. 最后再做 H4 runtime search。

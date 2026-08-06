@@ -136,6 +136,8 @@ def validate_summary(summary: Dict[str, Any], source: str = "summary") -> None:
         raise TraceSchemaError(f"{source}: field 'expected_api_objects_satisfied' must be bool")
     if not isinstance(summary.get("expected_state_satisfied"), bool):
         raise TraceSchemaError(f"{source}: field 'expected_state_satisfied' must be bool")
+    if not isinstance(summary.get("executor_contract_failures"), int):
+        raise TraceSchemaError(f"{source}: field 'executor_contract_failures' must be int")
     if not all(isinstance(tool, str) for tool in summary["executed_tools"]):
         raise TraceSchemaError(f"{source}: executed_tools must be a list of strings")
     if not all(isinstance(tool, str) for tool in summary["blocked_tools"]):
@@ -170,6 +172,8 @@ def validate_result_package(result: HarnessResult | Dict[str, Any], source: str 
         raise TraceSchemaError(f"{source}: postcondition failure summary requires postcondition stage")
     if summary.get("recovery_events", 0) > 0 and "recovery" not in stages:
         raise TraceSchemaError(f"{source}: recovery summary requires recovery stage")
+    if summary.get("executor_contract_failures", 0) > 0 and not ({"tool_contract", "postcondition"} & stages):
+        raise TraceSchemaError(f"{source}: executor contract failure summary requires tool_contract or postcondition stage")
     if summary.get("provenance_audits", 0) > 0 and "provenance_audit" not in stages:
         raise TraceSchemaError(f"{source}: provenance audit summary requires provenance_audit stage")
     if summary.get("executed_tools") and "execute" not in stages:

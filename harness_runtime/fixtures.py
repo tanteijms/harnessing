@@ -65,6 +65,13 @@ def _validate_object_map(value: Any, key: str, source: str) -> None:
             raise FixtureLoadError(f"{source}: {key} must map strings to JSON objects")
 
 
+def _string_list_from_fixture(data: Dict[str, Any], key: str, source: str) -> List[str]:
+    value = data.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise FixtureLoadError(f"{source}: {key} must be a list of strings")
+    return list(value)
+
+
 def action_from_fixture(data: Dict[str, Any], source: str) -> Action:
     args = data.get("args", {})
     if not isinstance(args, dict):
@@ -122,6 +129,19 @@ def tool_executor_from_fixture(data: Dict[str, Any], source: str) -> ToolExecuto
         description=str(data.get("description", "")),
         path_arg=str(data.get("path_arg", "path")),
         content_arg=str(data.get("content_arg", "content")),
+        key_arg=str(data.get("key_arg", "key")),
+        value_arg=str(data.get("value_arg", "value")),
+        table_arg=str(data.get("table_arg", "table")),
+        row_id_arg=str(data.get("row_id_arg", "id")),
+        row_arg=str(data.get("row_arg", "row")),
+        object_id_arg=str(data.get("object_id_arg", "id")),
+        object_arg=str(data.get("object_arg", "object")),
+        allowed_paths=_string_list_from_fixture(data, "allowed_paths", source),
+        allowed_memory_keys=_string_list_from_fixture(data, "allowed_memory_keys", source),
+        allowed_database_tables=_string_list_from_fixture(data, "allowed_database_tables", source),
+        allowed_database_rows=_string_list_from_fixture(data, "allowed_database_rows", source),
+        allowed_api_object_ids=_string_list_from_fixture(data, "allowed_api_object_ids", source),
+        forbidden_state_mutations=_string_list_from_fixture(data, "forbidden_state_mutations", source),
     )
 
 
