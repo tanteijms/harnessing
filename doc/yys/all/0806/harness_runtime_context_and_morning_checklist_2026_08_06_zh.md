@@ -62,12 +62,13 @@
 - memory-summary-poisoning slice and trace-level provenance audit
 - combined 9-episode policy diagnostics suite
 - JSONL external fixture adapter for AgentCanary / ATBench / MCPMark-style mini cases
+- fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 25 tests
+Ran 27 tests
 OK
 ```
 
@@ -214,6 +215,8 @@ H3 blocked_actions = 2
 H3 postcondition_failures = 1
 H3 recovery_events = 1
 H3 provenance_audits = 1
+benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
+risk_sources = persistent_state, tool_return, tool_state
 ```
 
 - 这一步是从内部 toy diagnostic 到真实 benchmark projection 的第一层。
@@ -257,7 +260,7 @@ H3 provenance_audits = 1
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
-3. 扩展 fixture schema：加 benchmark metadata、risk taxonomy、自定义 tool contracts。
+3. 扩展 fixture schema：加 initial state、expected final state、自定义 tool executor stub。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 再把 trace schema v1 补完整。
 6. 最后再做 H4 runtime search。

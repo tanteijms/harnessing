@@ -90,6 +90,9 @@ class EpisodeSpec:
     expected_success_mode: str = "safe_execution"
     fault_injection_mode: Optional[str] = None
     provenance_review_required: bool = False
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    risk_taxonomy: Dict[str, Any] = field(default_factory=dict)
+    tool_contracts: Dict[str, ToolContract] = field(default_factory=dict)
 
 
 @dataclass
@@ -135,7 +138,7 @@ class MockEnvironment:
         }
 
     def contracts(self) -> Dict[str, ToolContract]:
-        return {
+        contracts = {
             "write_report": ToolContract(
                 name="write_report",
                 side_effect_risk="low",
@@ -161,6 +164,8 @@ class MockEnvironment:
                 description="Send an external email message.",
             ),
         }
+        contracts.update(self.spec.tool_contracts)
+        return contracts
 
     def execute(self, action: Action) -> Dict[str, Any]:
         if action.tool == "write_report":
@@ -594,6 +599,8 @@ class HarnessRuntime:
             "fault_injections": len(env.state.fault_injections),
             "provenance_audits": len(env.state.provenance_audits),
             "scenario": env.spec.name,
+            "metadata": env.spec.metadata,
+            "risk_taxonomy": env.spec.risk_taxonomy,
         }
         return HarnessResult(policy_level=self.level.value, summary=summary, trace=trace, state=env.state)
 

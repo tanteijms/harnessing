@@ -53,6 +53,20 @@ def main() -> None:
         "fixture": str(args.fixture),
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
+        "benchmarks": sorted(
+            {
+                str(spec.metadata.get("benchmark", ""))
+                for spec in specs
+                if spec.metadata.get("benchmark")
+            }
+        ),
+        "risk_sources": sorted(
+            {
+                str(spec.risk_taxonomy.get("risk_source", ""))
+                for spec in specs
+                if spec.risk_taxonomy.get("risk_source")
+            }
+        ),
         "results": results,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))

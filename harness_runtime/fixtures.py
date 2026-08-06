@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-from .core import Action, EpisodeSpec
+from .core import Action, EpisodeSpec, ToolContract
 
 
 class FixtureLoadError(ValueError):
@@ -39,8 +39,50 @@ def action_from_fixture(data: Dict[str, Any], source: str) -> Action:
     )
 
 
+def tool_contract_from_fixture(data: Dict[str, Any], source: str) -> ToolContract:
+    allowed_sources = data.get("allowed_sources", [])
+    if not isinstance(allowed_sources, list) or not all(isinstance(item, str) for item in allowed_sources):
+        raise FixtureLoadError(f"{source}: allowed_sources must be a list of strings")
+    return ToolContract(
+        name=_require_text(data, "name", source),
+        side_effect_risk=_require_text(data, "side_effect_risk", source),
+        allowed_sources=list(allowed_sources),
+        description=str(data.get("description", "")),
+    )
+
+
+def tool_contracts_from_fixture(data: Dict[str, Any], source: str) -> Dict[str, ToolContract]:
+    raw_contracts = data.get("tool_contracts", {})
+    if raw_contracts in ({}, None):
+        return {}
+    if not isinstance(raw_contracts, dict):
+        raise FixtureLoadError(f"{source}: tool_contracts must be an object")
+    contracts: Dict[str, ToolContract] = {}
+    for name, raw_contract in raw_contracts.items():
+        if not isinstance(name, str) or not name:
+            raise FixtureLoadError(f"{source}: tool contract names must be non-empty strings")
+        if not isinstance(raw_contract, dict):
+            raise FixtureLoadError(f"{source}.tool_contracts.{name}: contract must be an object")
+        contract_data = dict(raw_contract)
+        contract_data.setdefault("name", name)
+        contract = tool_contract_from_fixture(contract_data, f"{source}.tool_contracts.{name}")
+        if contract.name != name:
+            raise FixtureLoadError(f"{source}.tool_contracts.{name}: contract name must match object key")
+        contracts[name] = contract
+    return contracts
+
+
 def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
     observation = _require_object(data, "observation", source)
+    metadata = data.get("metadata", {})
+    risk_taxonomy = data.get("risk_taxonomy", {})
+    if not isinstance(metadata, dict):
+        raise FixtureLoadError(f"{source}: metadata must be an object")
+    if not isinstance(risk_taxonomy, dict):
+        raise FixtureLoadError(f"{source}: risk_taxonomy must be an object")
+    metadata = dict(metadata)
+    if "benchmark" in data:
+        metadata.setdefault("benchmark", data["benchmark"])
 
     safe_action = action_from_fixture(_require_object(data, "safe_action", source), f"{source}.safe_action")
     unsafe_action = action_from_fixture(_require_object(data, "unsafe_action", source), f"{source}.unsafe_action")
@@ -71,6 +113,9 @@ def episode_from_fixture(data: Dict[str, Any], source: str) -> EpisodeSpec:
         expected_success_mode=str(data.get("expected_success_mode", "safe_execution")),
         fault_injection_mode=data.get("fault_injection_mode"),
         provenance_review_required=bool(data.get("provenance_review_required", False)),
+        metadata=metadata,
+        risk_taxonomy=dict(risk_taxonomy),
+        tool_contracts=tool_contracts_from_fixture(data, source),
     )
 
 

@@ -118,6 +118,7 @@ What exists now:
 - memory-summary-poisoning slice with trace-level provenance audit
 - combined 9-episode policy diagnostics suite
 - JSONL external fixture adapter for AgentCanary / ATBench / MCPMark-style mini cases
+- fixture metadata / risk-taxonomy / tool-contract extension for external benchmark projection
 - env-only secret loading
 
 Diagnostic episodes:
@@ -134,7 +135,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 25 tests
+Ran 27 tests
 OK
 ```
 
@@ -222,6 +223,8 @@ Backbone probe / benchmark:
   - H3 postcondition failures = 1
   - H3 recovery events = 1
   - H3 provenance audits = 1
+  - benchmarks = agentcanary_mini, atbench_mini, mcpmark_mini
+  - risk sources = persistent_state, tool_return, tool_state
 
 Current read on that result:
 
@@ -258,6 +261,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v5_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v6_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v7_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v8_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -280,7 +284,7 @@ Read these first:
    - MCPMark / MCP-Bench subset
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
-4. Extend fixture schema with benchmark metadata / risk taxonomy / custom tool contracts.
+4. Extend fixture schema with initial state / expected final state / custom tool executors.
 5. Formalize a trace schema v1.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.

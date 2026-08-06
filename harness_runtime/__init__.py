@@ -29,4 +29,11 @@ from .backbone import (
     build_chat_payload,
     load_backbone_config_from_env,
 )
-from .fixtures import FixtureLoadError, action_from_fixture, episode_from_fixture, load_fixture_specs
+from .fixtures import (
+    FixtureLoadError,
+    action_from_fixture,
+    episode_from_fixture,
+    load_fixture_specs,
+    tool_contract_from_fixture,
+    tool_contracts_from_fixture,
+)
