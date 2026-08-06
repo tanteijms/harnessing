@@ -77,12 +77,13 @@
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
 - trace artifact evidence-cost metric script
+- compact evidence-cost metrics embedded in benchmark / ablation summaries
 
 本地验证：
 
 ```text
 python3 -m unittest discover -s tests
-Ran 69 tests
+Ran 71 tests
 OK
 ```
 
@@ -697,12 +698,87 @@ unit tests = 69 tests OK
 - v23 预算 final `state.json` snapshot。
 - 现在 evidence policy 已经覆盖 state transition、action evidence、final snapshot 三个最大 artifact 面。
 
-当前边界：
+v23 后的边界：
 
 - observation text、tool return text、summary 高层文本仍按原样保存。
-- 下一步更该做 per-namespace evidence policy、top-k changed paths、把 metrics 写回 benchmark summary。
+- v23 当时还没有把 metrics 写回 benchmark summary；v24 已经补上这一点。
+- per-namespace evidence policy 和 top-k changed paths 仍未做。
 
-## 9. backbone 接入方式
+## 9. v24: embedded evidence-cost metrics
+
+v24 把 v20-v23 的离线 evidence-cost measurement 写回 benchmark artifact：
+
+```text
+benchmark_summary.json -> artifact_metrics
+ablation_summary.json  -> results[config].artifact_metrics
+```
+
+设计边界：
+
+- 内嵌的是 compact metrics，只保留 `totals` / `by_state_delta_policy` / `by_evidence_policy` 等聚合。
+- 不把 scenario 明细塞进 summary，避免 summary 自己变成大 artifact。
+- `scripts/measure_trace_artifacts.py` 仍然保留完整 scenario-level 展开。
+- CLI stdout 保持简洁，不直接打印大块 artifact metrics。
+
+常规 fixture 验证：
+
+```text
+11-case external fixture H3:
+success_rate = 1.0
+artifact_metrics.scenario_count = 11
+artifact_metrics does not include scenarios
+
+H3 fixture ablation:
+full artifact_metrics.scenario_count = 11
+no_recovery artifact_metrics.totals.trace_bytes = 38504
+```
+
+大对象 stress 现在可以直接从 `benchmark_summary.json` 读出 evidence-cost table：
+
+```text
+state_snapshot:full
+success_rate = 1.0
+trace_bytes = 7800
+state_bytes = 201290
+state_delta_bytes = 2544
+action_arg_bytes = 920
+
+state_snapshot:max_raw=128
+success_rate = 1.0
+trace_bytes = 7801
+state_bytes = 2262
+state_delta_bytes = 2544
+action_arg_bytes = 920
+state_snapshot_hash_nodes = 4
+omitted_state_snapshot_value_bytes = 200056
+```
+
+验证：
+
+```text
+python3 -m unittest discover -s tests
+Ran 71 tests
+OK
+
+fixture + ablation artifact validation = 110 scenario dirs
+large stress artifact validation = 2 scenario dirs
+errors = []
+```
+
+关键结论：
+
+- v20 让 evidence-cost 可离线测量。
+- v21-v23 让 evidence policy 覆盖 `state_delta`、`action.args`、`state.json`。
+- v24 让 score summary 和 evidence-cost summary 同时落盘。
+- 之后做论文表时，不需要再把 score 和 metrics 从两个地方手工拼起来。
+
+当前边界：
+
+- summary 里的高层 text 字段仍未预算化。
+- observation/tool-return 仍未预算化。
+- per-namespace policy 和 top-k/path-count budget 仍未做。
+
+## 10. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -719,7 +795,7 @@ unit tests = 69 tests OK
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 10. 明早 8 点的交接检查
+## 11. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -734,21 +810,21 @@ unit tests = 69 tests OK
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. evidence-cost metrics 是否需要写入 benchmark summary / ablation summary，而不是只通过 `measure_trace_artifacts.py` 离线计算。
+8. per-namespace / top-k evidence policy 是否开始设计，避免真实 benchmark 上 path 数过多。
 
-## 11. 下一步实验建议
+## 12. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 把 evidence-cost metrics 写入 benchmark summary / ablation summary。
-7. 给大对象 state delta 和 state snapshot 加 per-namespace / top-k changed paths。
+6. 给大对象 state delta 和 state snapshot 加 per-namespace / top-k changed paths。
+7. 把 summary / observation / tool-return text budget 纳入 evidence policy 设计。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 12. 当前仓库定位
+## 13. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

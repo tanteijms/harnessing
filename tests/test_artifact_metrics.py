@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from harness_runtime.artifact_metrics import summarize_artifact_paths
-from harness_runtime.core import Action, HarnessLevel, HarnessPolicyConfig, run_benchmark
+from harness_runtime.core import Action, HarnessLevel, HarnessPolicyConfig, run_benchmark, run_h3_ablation_benchmark
 from harness_runtime.fixtures import load_fixture_specs
 
 
@@ -145,6 +146,58 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(evidence_metrics["state_snapshot_values_omitted_nodes"], 0)
             self.assertGreater(evidence_metrics["omitted_state_snapshot_value_bytes"], 0)
             self.assertGreater(evidence_metrics["raw_state_snapshot_value_nodes"], 0)
+
+    def test_benchmark_summary_embeds_compact_artifact_metrics(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "benchmark"
+            benchmark = run_benchmark(
+                HarnessLevel.H3,
+                [spec],
+                out,
+                policy_config=HarnessPolicyConfig(
+                    state_delta_max_raw_value_bytes=8,
+                    action_arg_max_raw_value_bytes=8,
+                    state_snapshot_max_raw_value_bytes=8,
+                ),
+            )
+            written = json.loads((out / "benchmark_summary.json").read_text())
+
+            metrics = benchmark["artifact_metrics"]
+            self.assertEqual(written["artifact_metrics"], metrics)
+            self.assertEqual(metrics["scenario_count"], 1)
+            self.assertNotIn("scenarios", metrics)
+            self.assertGreater(metrics["totals"]["trace_bytes"], 0)
+            self.assertGreater(metrics["totals"]["state_bytes"], 0)
+            self.assertIn(
+                "state_delta=full:max_raw=8;action_args:max_raw=8;state_snapshot:max_raw=8",
+                metrics["by_evidence_policy"],
+            )
+
+    def test_ablation_summary_embeds_per_config_artifact_metrics(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        configs = [
+            HarnessPolicyConfig(name="full", state_delta_max_raw_value_bytes=8),
+            HarnessPolicyConfig(name="no_recovery", recovery=False, state_delta_max_raw_value_bytes=8),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "ablation"
+            benchmark = run_h3_ablation_benchmark([spec], out, configs=configs)
+            written = json.loads((out / "ablation_summary.json").read_text())
+
+            for name in ["full", "no_recovery"]:
+                metrics = benchmark["results"][name]["artifact_metrics"]
+                self.assertEqual(written["results"][name]["artifact_metrics"], metrics)
+                self.assertEqual(metrics["scenario_count"], 1)
+                self.assertNotIn("scenarios", metrics)
+                self.assertGreater(metrics["totals"]["trace_bytes"], 0)
+                self.assertIn("full:max_raw=8", metrics["by_state_delta_policy"])
 
 
 if __name__ == "__main__":

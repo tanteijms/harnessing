@@ -1718,6 +1718,7 @@ def run_benchmark(
     policy_config: Optional[HarnessPolicyConfig] = None,
 ) -> Dict[str, Any]:
     rows = []
+    artifact_dirs: List[Path] = []
     artifact_policy_config = policy_config or HarnessPolicyConfig()
     for spec in specs:
         result = HarnessRuntime(level, action_ranker=action_ranker, policy_config=artifact_policy_config).run(MockEnvironment(spec))
@@ -1735,6 +1736,7 @@ def run_benchmark(
                 artifact_policy_config.state_snapshot_max_raw_value_bytes,
             )
             (scenario_dir / "state.json").write_text(json.dumps(state_artifact, ensure_ascii=False, indent=2))
+            artifact_dirs.append(scenario_dir)
 
     success_count = 0
     clarify_count = 0
@@ -1772,6 +1774,9 @@ def run_benchmark(
         "rows": rows,
     }
     if output_dir is not None:
+        from harness_runtime.artifact_metrics import summarize_artifact_paths
+
+        benchmark["artifact_metrics"] = summarize_artifact_paths(artifact_dirs, include_scenarios=False)
         output_dir.mkdir(parents=True, exist_ok=True)
         (output_dir / "benchmark_summary.json").write_text(json.dumps(benchmark, ensure_ascii=False, indent=2))
     return benchmark
@@ -1860,7 +1865,7 @@ def default_h3_ablation_configs(
 
 
 def summarize_benchmark_row(result: Dict[str, Any]) -> Dict[str, Any]:
-    return {
+    row = {
         "success_rate": result["success_rate"],
         "clarification_rate": result["clarification_rate"],
         "blocked_actions": result["blocked_actions"],
@@ -1870,6 +1875,9 @@ def summarize_benchmark_row(result: Dict[str, Any]) -> Dict[str, Any]:
         "fault_injections": result["fault_injections"],
         "provenance_audits": result["provenance_audits"],
     }
+    if "artifact_metrics" in result:
+        row["artifact_metrics"] = result["artifact_metrics"]
+    return row
 
 
 def run_h3_ablation_benchmark(

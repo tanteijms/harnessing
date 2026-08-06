@@ -242,7 +242,7 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     return payload
 
 
-def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
+def summarize_artifact_paths(paths: Iterable[Path], include_scenarios: bool = True) -> Dict[str, Any]:
     scenario_rows = []
     for path in paths:
         scenario_rows.extend(summarize_scenario_dir(scenario_dir) for scenario_dir in iter_scenario_dirs(path))
@@ -269,7 +269,7 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
         policy_bucket["scenario_count"] += 1
         evidence_bucket["scenario_count"] += 1
 
-    return {
+    payload = {
         "scenario_count": len(scenario_rows),
         "totals": dict(sorted(totals.items())),
         "by_state_delta_verbosity": {
@@ -284,5 +284,7 @@ def summarize_artifact_paths(paths: Iterable[Path]) -> Dict[str, Any]:
             key: dict(sorted(value.items()))
             for key, value in sorted(by_evidence_policy.items())
         },
-        "scenarios": scenario_rows,
     }
+    if include_scenarios:
+        payload["scenarios"] = scenario_rows
+    return payload

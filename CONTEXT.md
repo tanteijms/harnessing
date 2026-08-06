@@ -108,7 +108,7 @@ What exists now:
 - H0-H3 runtime ladder
 - multi-episode diagnostic benchmark runner
 - trace / state artifacts
-- trace artifact evidence-cost metrics
+- trace artifact evidence-cost metrics with compact metrics embedded in benchmark summaries
 - postcondition verification
 - recovery to next candidate
 - provenance-aware gating
@@ -155,7 +155,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 69 tests
+Ran 71 tests
 OK
 ```
 
@@ -353,6 +353,16 @@ Backbone probe / benchmark:
   - combined artifact validation across regular fixture, policy, large stress, and fixture ablation roots = 121 scenario artifact dirs, errors = 0
   - large stress `state_snapshot:full`: trace_bytes = 7803, state_bytes = 201290, state_delta_bytes = 2544, action_arg_bytes = 920
   - large stress `state_snapshot:max_raw=128`: trace_bytes = 7800, state_bytes = 2262, state_delta_bytes = 2544, action_arg_bytes = 920, omitted_state_snapshot_value_bytes = 200056
+- latest embedded evidence-cost metric validation:
+  - `benchmark_summary.json` now includes compact `artifact_metrics` when `output_dir` is used
+  - `ablation_summary.json` now includes compact `artifact_metrics` per policy-config row
+  - compact embedded metrics omit scenario-level rows; `scripts/measure_trace_artifacts.py` still provides full scenario rows
+  - regular 11-case fixture H3 summary embeds artifact metrics with `scenario_count = 11`
+  - H3 fixture ablation embeds per-config artifact metrics with `scenario_count = 11`
+  - embedded large stress metrics recover the v23 table from `benchmark_summary.json` directly:
+    - `state_snapshot:full`: success_rate = 1.0, trace_bytes = 7800, state_bytes = 201290, state_delta_bytes = 2544, action_arg_bytes = 920
+    - `state_snapshot:max_raw=128`: success_rate = 1.0, trace_bytes = 7801, state_bytes = 2262, state_delta_bytes = 2544, action_arg_bytes = 920, omitted_state_snapshot_value_bytes = 200056
+  - combined fixture + ablation artifact validation = 110 scenario artifact dirs, errors = 0
 
 Current read on that result:
 
@@ -381,6 +391,7 @@ Current read on that result:
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
 - summary `executed_tools` and `blocked_tools` are mechanically cross-checked against event-level evidence
 - evidence-cost metrics now make trace verbosity measurable as an experimental axis, not just an implementation flag
+- benchmark and ablation summaries now carry compact evidence-cost metrics, so score and artifact-cost/exposure are serialized together
 
 Remote verification:
 
@@ -419,6 +430,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v21_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v22_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v23_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v24_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -442,7 +454,7 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add per-namespace verbosity, top-k changed paths, and benchmark-summary evidence-cost tables.
+5. Add per-namespace verbosity and top-k changed paths / path-count budgets.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
 8. Keep aligning with new harness / runtime papers.

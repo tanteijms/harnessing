@@ -35,6 +35,17 @@ SUITES: Dict[str, Callable[[], List[EpisodeSpec]]] = {
 }
 
 
+def compact_results_for_stdout(results: Dict[str, Dict[str, object]]) -> Dict[str, Dict[str, object]]:
+    return {
+        name: {
+            key: value
+            for key, value in row.items()
+            if key != "artifact_metrics"
+        }
+        for name, row in results.items()
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run H3 policy-component ablations.")
     parser.add_argument("--suite", choices=sorted(SUITES), default="all")
@@ -84,7 +95,7 @@ def main() -> None:
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
-        "results": result["results"],
+        "results": compact_results_for_stdout(result["results"]),
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
