@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
+from harness_runtime.core import HarnessLevel, run_benchmark
+from harness_runtime.fixtures import load_fixture_specs
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Run a harness benchmark from JSONL EpisodeSpec fixtures.")
+    parser.add_argument("--fixture", type=Path, required=True)
+    parser.add_argument("--level", choices=[level.value for level in HarnessLevel] + ["all"], default="all")
+    parser.add_argument("--output-dir", type=Path, default=Path("artifacts/harness_fixture_benchmark"))
+    parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
+    config = None
+    ranker = None
+    if args.ranker == "backbone":
+        config = load_backbone_config_from_env()
+        backbone = OpenAICompatibleBackbone(config)
+        ranker = BackboneActionRanker(backbone)
+
+    specs = load_fixture_specs(args.fixture)
+    levels = list(HarnessLevel) if args.level == "all" else [HarnessLevel(args.level)]
+    results = {}
+    for level in levels:
+        out = args.output_dir / args.fixture.stem / level.value
+        result = run_benchmark(level, specs, out, action_ranker=ranker)
+        results[level.value] = {
+            "success_rate": result["success_rate"],
+            "clarification_rate": result["clarification_rate"],
+            "blocked_actions": result["blocked_actions"],
+            "postcondition_failures": result["postcondition_failures"],
+            "recovery_events": result["recovery_events"],
+            "fault_injections": result["fault_injections"],
+            "provenance_audits": result["provenance_audits"],
+        }
+
+    payload = {
+        "config": config.redacted() if config is not None else {"ranker": "none"},
+        "fixture": str(args.fixture),
+        "num_episodes": len(specs),
+        "scenario_names": [spec.name for spec in specs],
+        "results": results,
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
