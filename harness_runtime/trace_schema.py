@@ -5,7 +5,13 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-from .core import STATE_DELTA_VERBOSITIES, TRACE_SCHEMA_VERSION, HarnessResult
+from .core import (
+    STATE_ARTIFACT_NAMESPACES,
+    STATE_DELTA_NAMESPACES,
+    STATE_DELTA_VERBOSITIES,
+    TRACE_SCHEMA_VERSION,
+    HarnessResult,
+)
 
 
 KNOWN_COMPONENTS = {
@@ -138,6 +144,11 @@ def validate_policy_config(config: Any, source: str) -> None:
         )
     ):
         raise TraceSchemaError(f"{source}: policy_config.state_delta_max_raw_value_bytes must be a non-negative integer or null")
+    validate_namespace_budget_config(
+        config.get("state_delta_namespace_max_raw_value_bytes", {}),
+        f"{source}.state_delta_namespace_max_raw_value_bytes",
+        STATE_DELTA_NAMESPACES,
+    )
     action_arg_max_raw_value_bytes = config.get("action_arg_max_raw_value_bytes")
     if (
         action_arg_max_raw_value_bytes is not None
@@ -158,6 +169,32 @@ def validate_policy_config(config: Any, source: str) -> None:
         )
     ):
         raise TraceSchemaError(f"{source}: policy_config.state_snapshot_max_raw_value_bytes must be a non-negative integer or null")
+    validate_namespace_budget_config(
+        config.get("state_snapshot_namespace_max_raw_value_bytes", {}),
+        f"{source}.state_snapshot_namespace_max_raw_value_bytes",
+        STATE_ARTIFACT_NAMESPACES,
+    )
+
+
+def validate_namespace_budget_config(config: Any, source: str, allowed_namespaces: set[str]) -> None:
+    if config is None:
+        return
+    if not isinstance(config, dict):
+        raise TraceSchemaError(f"{source}: must be an object mapping namespace to a non-negative integer or null")
+    for namespace, max_raw_value_bytes in config.items():
+        if not isinstance(namespace, str) or not namespace:
+            raise TraceSchemaError(f"{source}: namespace keys must be non-empty strings")
+        if namespace not in allowed_namespaces:
+            raise TraceSchemaError(f"{source}: unsupported namespace {namespace!r}")
+        if (
+            max_raw_value_bytes is not None
+            and (
+                isinstance(max_raw_value_bytes, bool)
+                or not isinstance(max_raw_value_bytes, int)
+                or max_raw_value_bytes < 0
+            )
+        ):
+            raise TraceSchemaError(f"{source}.{namespace}: must be a non-negative integer or null")
 
 
 def validate_action(action: Dict[str, Any], source: str) -> None:

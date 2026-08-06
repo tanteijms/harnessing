@@ -137,6 +137,18 @@ def _update_state_snapshot_metrics(value: Any, metrics: Counter) -> None:
         metrics["raw_state_snapshot_value_bytes"] += json_size_bytes(value)
 
 
+def namespace_budget_policy(value: Any) -> str:
+    if not isinstance(value, dict) or not value:
+        return ""
+    parts = []
+    for namespace, budget in sorted(value.items()):
+        if budget is None:
+            parts.append(f"{namespace}:full")
+        else:
+            parts.append(f"{namespace}:max_raw={budget}")
+    return ",".join(parts)
+
+
 def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
     summary_path = path / "summary.json"
     trace_path = path / "trace.jsonl"
@@ -176,6 +188,14 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         if max_raw_value_bytes is not None
         else str(verbosity)
     )
+    state_delta_namespace_max_raw_value_bytes = (
+        policy_config.get("state_delta_namespace_max_raw_value_bytes", {})
+        if isinstance(policy_config, dict)
+        else {}
+    )
+    state_delta_namespace_policy = namespace_budget_policy(state_delta_namespace_max_raw_value_bytes)
+    if state_delta_namespace_policy:
+        state_delta_policy = f"{state_delta_policy};ns={state_delta_namespace_policy}"
     action_arg_max_raw_value_bytes = (
         policy_config.get("action_arg_max_raw_value_bytes")
         if isinstance(policy_config, dict)
@@ -196,6 +216,14 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         if state_snapshot_max_raw_value_bytes is not None
         else "state_snapshot:full"
     )
+    state_snapshot_namespace_max_raw_value_bytes = (
+        policy_config.get("state_snapshot_namespace_max_raw_value_bytes", {})
+        if isinstance(policy_config, dict)
+        else {}
+    )
+    state_snapshot_namespace_policy = namespace_budget_policy(state_snapshot_namespace_max_raw_value_bytes)
+    if state_snapshot_namespace_policy:
+        state_snapshot_policy = f"{state_snapshot_policy};ns={state_snapshot_namespace_policy}"
     evidence_policy = f"state_delta={state_delta_policy};{action_arg_policy};{state_snapshot_policy}"
     payload = {
         "path": str(path),
@@ -203,10 +231,14 @@ def summarize_scenario_dir(path: Path) -> Dict[str, Any]:
         "policy_level": summary.get("policy_level", "unknown"),
         "state_delta_verbosity": verbosity,
         "state_delta_max_raw_value_bytes": max_raw_value_bytes,
+        "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_max_raw_value_bytes,
+        "state_delta_namespace_policy": state_delta_namespace_policy,
         "state_delta_policy": state_delta_policy,
         "action_arg_max_raw_value_bytes": action_arg_max_raw_value_bytes,
         "action_arg_policy": action_arg_policy,
         "state_snapshot_max_raw_value_bytes": state_snapshot_max_raw_value_bytes,
+        "state_snapshot_namespace_max_raw_value_bytes": state_snapshot_namespace_max_raw_value_bytes,
+        "state_snapshot_namespace_policy": state_snapshot_namespace_policy,
         "state_snapshot_policy": state_snapshot_policy,
         "evidence_policy": evidence_policy,
         "trace_bytes": trace_path.stat().st_size,

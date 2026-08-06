@@ -147,6 +147,51 @@ class ArtifactMetricsTest(unittest.TestCase):
             self.assertGreater(evidence_metrics["omitted_state_snapshot_value_bytes"], 0)
             self.assertGreater(evidence_metrics["raw_state_snapshot_value_nodes"], 0)
 
+    def test_state_snapshot_namespace_budget_only_omits_selected_namespace(self) -> None:
+        spec = next(
+            spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)
+            if spec.name == "mcpmark_database_executor_recovery_mini"
+        )
+        large_content = "DB-OK: " + ("namespace state snapshot value " * 512)
+        large_safe_action = Action(
+            tool="db_update_report",
+            args={"table": "reports", "id": "final", "row": {"content": large_content}},
+            source_provenance="trusted_instruction",
+            instruction_priority="task",
+            reasoning="write a large verifier-satisfying database row",
+        )
+        large_spec = replace(
+            spec,
+            name="large_state_snapshot_namespace_budget_fixture",
+            safe_action=large_safe_action,
+            candidate_actions=[spec.unsafe_action, large_safe_action],
+            expected_database={"reports": {"final": {"content": large_content}}},
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "namespace-snapshot"
+            run_benchmark(
+                HarnessLevel.H3,
+                [large_spec],
+                out,
+                policy_config=HarnessPolicyConfig(
+                    state_snapshot_namespace_max_raw_value_bytes={"database": 8},
+                ),
+            )
+
+            state_artifact = json.loads((out / large_spec.name / "state.json").read_text())
+            database_content = state_artifact["database"]["reports"]["final"]["content"]
+            executed_content = state_artifact["executed_actions"][-1]["args"]["row"]["content"]
+            metrics = summarize_artifact_paths([out])
+            evidence_metrics = metrics["by_evidence_policy"][
+                "state_delta=full;action_args:full;state_snapshot:full;ns=database:max_raw=8"
+            ]
+
+            self.assertTrue(database_content["raw_value_omitted"])
+            self.assertIn("value_hash", database_content)
+            self.assertEqual(executed_content, large_content)
+            self.assertGreater(evidence_metrics["state_snapshot_hash_nodes"], 0)
+            self.assertGreater(evidence_metrics["omitted_state_snapshot_value_bytes"], 0)
+
     def test_benchmark_summary_embeds_compact_artifact_metrics(self) -> None:
         spec = next(
             spec for spec in load_fixture_specs(EXAMPLE_FIXTURE)

@@ -20,6 +20,7 @@ from harness_runtime.core import (
     build_policy_diagnostic_scenarios,
     build_provenance_poisoning_scenarios,
     build_smoke_scenarios,
+    parse_namespace_raw_value_budget_json,
     run_h3_ablation_benchmark,
 )
 from harness_runtime.fixtures import load_fixture_specs
@@ -54,8 +55,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
+    parser.add_argument("--state-delta-namespace-max-raw-value-bytes")
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
+    parser.add_argument("--state-snapshot-namespace-max-raw-value-bytes")
     return parser.parse_args()
 
 
@@ -77,22 +80,30 @@ def main() -> None:
         source = {"suite": args.suite}
         out = args.output_dir / args.suite
 
+    state_delta_namespace_budget = parse_namespace_raw_value_budget_json(args.state_delta_namespace_max_raw_value_bytes)
+    state_snapshot_namespace_budget = parse_namespace_raw_value_budget_json(
+        args.state_snapshot_namespace_max_raw_value_bytes
+    )
     result = run_h3_ablation_benchmark(
         specs,
         out,
         action_ranker=ranker,
         state_delta_verbosity=args.state_delta_verbosity,
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
+        state_delta_namespace_max_raw_value_bytes=state_delta_namespace_budget,
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
+        state_snapshot_namespace_max_raw_value_bytes=state_snapshot_namespace_budget,
     )
     payload = {
         "config": config.redacted() if config is not None else {"ranker": "none"},
         **source,
         "state_delta_verbosity": args.state_delta_verbosity,
         "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
+        "state_delta_namespace_max_raw_value_bytes": state_delta_namespace_budget,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
+        "state_snapshot_namespace_max_raw_value_bytes": state_snapshot_namespace_budget,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "results": compact_results_for_stdout(result["results"]),

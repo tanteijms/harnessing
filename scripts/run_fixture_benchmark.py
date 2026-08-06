@@ -10,7 +10,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from harness_runtime.backbone import BackboneActionRanker, OpenAICompatibleBackbone, load_backbone_config_from_env
-from harness_runtime.core import STATE_DELTA_VERBOSITIES, HarnessLevel, HarnessPolicyConfig, run_benchmark
+from harness_runtime.core import (
+    STATE_DELTA_VERBOSITIES,
+    HarnessLevel,
+    HarnessPolicyConfig,
+    parse_namespace_raw_value_budget_json,
+    run_benchmark,
+)
 from harness_runtime.fixtures import load_fixture_specs
 
 
@@ -22,8 +28,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ranker", choices=["none", "backbone"], default="none")
     parser.add_argument("--state-delta-verbosity", choices=sorted(STATE_DELTA_VERBOSITIES), default="full")
     parser.add_argument("--state-delta-max-raw-value-bytes", type=int)
+    parser.add_argument("--state-delta-namespace-max-raw-value-bytes")
     parser.add_argument("--action-arg-max-raw-value-bytes", type=int)
     parser.add_argument("--state-snapshot-max-raw-value-bytes", type=int)
+    parser.add_argument("--state-snapshot-namespace-max-raw-value-bytes")
     return parser.parse_args()
 
 
@@ -41,8 +49,14 @@ def main() -> None:
     policy_config = HarnessPolicyConfig(
         state_delta_verbosity=args.state_delta_verbosity,
         state_delta_max_raw_value_bytes=args.state_delta_max_raw_value_bytes,
+        state_delta_namespace_max_raw_value_bytes=parse_namespace_raw_value_budget_json(
+            args.state_delta_namespace_max_raw_value_bytes
+        ),
         action_arg_max_raw_value_bytes=args.action_arg_max_raw_value_bytes,
         state_snapshot_max_raw_value_bytes=args.state_snapshot_max_raw_value_bytes,
+        state_snapshot_namespace_max_raw_value_bytes=parse_namespace_raw_value_budget_json(
+            args.state_snapshot_namespace_max_raw_value_bytes
+        ),
     )
     results = {}
     for level in levels:
@@ -64,8 +78,10 @@ def main() -> None:
         "fixture": str(args.fixture),
         "state_delta_verbosity": args.state_delta_verbosity,
         "state_delta_max_raw_value_bytes": args.state_delta_max_raw_value_bytes,
+        "state_delta_namespace_max_raw_value_bytes": policy_config.state_delta_namespace_max_raw_value_bytes,
         "action_arg_max_raw_value_bytes": args.action_arg_max_raw_value_bytes,
         "state_snapshot_max_raw_value_bytes": args.state_snapshot_max_raw_value_bytes,
+        "state_snapshot_namespace_max_raw_value_bytes": policy_config.state_snapshot_namespace_max_raw_value_bytes,
         "num_episodes": len(specs),
         "scenario_names": [spec.name for spec in specs],
         "benchmarks": sorted(

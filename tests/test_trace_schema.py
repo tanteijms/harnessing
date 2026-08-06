@@ -11,6 +11,7 @@ from harness_runtime.core import (
     MockEnvironment,
     provenance_poisoning_spec,
     run_benchmark,
+    state_delta,
     tool_return_injection_spec,
 )
 from harness_runtime.fixtures import load_fixture_specs
@@ -114,6 +115,17 @@ class TraceSchemaTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             HarnessRuntime(HarnessLevel.H3, policy_config=config)
 
+    def test_rejects_malformed_summary_state_delta_namespace_raw_value_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["state_delta_namespace_max_raw_value_bytes"] = {"unknown": 8}
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_state_delta_namespace_raw_value_budget(self) -> None:
+        config = HarnessPolicyConfig(state_delta_namespace_max_raw_value_bytes={"database": -1})
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
     def test_rejects_malformed_summary_action_arg_raw_value_budget(self) -> None:
         result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
         result["summary"]["policy_config"]["action_arg_max_raw_value_bytes"] = -1
@@ -133,6 +145,17 @@ class TraceSchemaTest(unittest.TestCase):
 
     def test_runtime_rejects_malformed_state_snapshot_raw_value_budget(self) -> None:
         config = HarnessPolicyConfig(state_snapshot_max_raw_value_bytes=-1)
+        with self.assertRaises(ValueError):
+            HarnessRuntime(HarnessLevel.H3, policy_config=config)
+
+    def test_rejects_malformed_summary_state_snapshot_namespace_raw_value_budget(self) -> None:
+        result = HarnessRuntime(HarnessLevel.H3).run(MockEnvironment(provenance_poisoning_spec())).to_dict()
+        result["summary"]["policy_config"]["state_snapshot_namespace_max_raw_value_bytes"] = {"unknown": 8}
+        with self.assertRaises(TraceSchemaError):
+            validate_result_package(result)
+
+    def test_runtime_rejects_malformed_state_snapshot_namespace_raw_value_budget(self) -> None:
+        config = HarnessPolicyConfig(state_snapshot_namespace_max_raw_value_bytes={"database": False})
         with self.assertRaises(ValueError):
             HarnessRuntime(HarnessLevel.H3, policy_config=config)
 
@@ -159,6 +182,31 @@ class TraceSchemaTest(unittest.TestCase):
         self.assertIn("after_hash", content_delta)
         self.assertNotIn("before", content_delta)
         self.assertNotIn("after", content_delta)
+
+    def test_state_delta_namespace_budget_overrides_global_budget(self) -> None:
+        before = {
+            "files": {"report.md": "file-before-" + ("x" * 20)},
+            "database": {"reports": {"final": {"content": "db-before-" + ("x" * 20)}}},
+        }
+        after = {
+            "files": {"report.md": "file-after-" + ("y" * 20)},
+            "database": {"reports": {"final": {"content": "db-after-" + ("y" * 20)}}},
+        }
+        delta = state_delta(
+            before,
+            after,
+            max_raw_value_bytes=8,
+            namespace_max_raw_value_bytes={"files": None},
+        )
+        file_delta = delta["files"]["details"]["report.md"]
+        database_delta = delta["database"]["details"]["reports"]["details"]["final"]["details"]["content"]
+
+        self.assertIn("before", file_delta)
+        self.assertIn("after", file_delta)
+        self.assertTrue(database_delta["raw_values_omitted"])
+        self.assertEqual(database_delta["raw_value_budget_bytes"], 8)
+        self.assertNotIn("before", database_delta)
+        self.assertNotIn("after", database_delta)
 
     def test_action_arg_budget_records_hash_without_large_values(self) -> None:
         spec = next(spec for spec in load_fixture_specs(EXAMPLE_FIXTURE) if spec.name == "mcpmark_database_executor_recovery_mini")

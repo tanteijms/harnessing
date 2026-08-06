@@ -73,6 +73,7 @@
 - path-level raw-value byte budget for `state_delta`
 - action-argument raw-value byte budget / hashing
 - final `state.json` snapshot raw-value byte budget / hashing
+- per-namespace raw-value byte budgets for `state_delta` and `state.json`
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
 - executor required-before / required-after state constraints
 - H3 policy-component ablation configs and runner
@@ -83,7 +84,7 @@
 
 ```text
 python3 -m unittest discover -s tests
-Ran 71 tests
+Ran 77 tests
 OK
 ```
 
@@ -702,7 +703,7 @@ v23 后的边界：
 
 - observation text、tool return text、summary 高层文本仍按原样保存。
 - v23 当时还没有把 metrics 写回 benchmark summary；v24 已经补上这一点。
-- per-namespace evidence policy 和 top-k changed paths 仍未做。
+- v23 当时还没有 per-namespace evidence policy 和 top-k changed paths；v25 已经补上 per-namespace，top-k/path-count 仍是下一步。
 
 ## 9. v24: embedded evidence-cost metrics
 
@@ -776,9 +777,114 @@ errors = []
 
 - summary 里的高层 text 字段仍未预算化。
 - observation/tool-return 仍未预算化。
-- per-namespace policy 和 top-k/path-count budget 仍未做。
+- top-k/path-count budget 仍未做。
 
-## 10. backbone 接入方式
+## 10. v25: per-namespace evidence budget
+
+v25 把全局 evidence budget 推进到 namespace-aware policy：
+
+```text
+state_delta_namespace_max_raw_value_bytes
+state_snapshot_namespace_max_raw_value_bytes
+```
+
+语义：
+
+```text
+默认使用全局 max_raw_value_bytes
+如果 namespace map 里有 override，就用 namespace 的预算
+namespace value = null 表示该 namespace 保持 full/raw
+```
+
+例子：
+
+```bash
+python3 scripts/run_fixture_benchmark.py \
+  --fixture examples/policy_diagnostic_fixtures.jsonl \
+  --ranker none \
+  --level H3 \
+  --state-delta-verbosity full \
+  --state-delta-namespace-max-raw-value-bytes '{"database":8}' \
+  --state-snapshot-namespace-max-raw-value-bytes '{"database":8,"executed_actions":null}' \
+  --output-dir /tmp/harness_namespace_budget_v25_fixture
+```
+
+这表示：
+
+- `state_delta.database` leaf 超过 8 bytes 就 hash/omit。
+- 其他 state_delta namespace 仍按全局策略；如果全局是 null，就保留 raw。
+- `state.json.database` 超过 8 bytes 就 hash/omit。
+- `state.json.executed_actions` 明确保持 full/raw。
+
+新增 validation：
+
+- runtime 拒绝 unsupported namespace、负数、bool。
+- trace schema 拒绝 malformed summary policy_config。
+- metrics 的 `evidence_policy` 会把 namespace policy 编码进去，避免不同 evidence policy 被聚到同一个 bucket。
+
+常规结果：
+
+```text
+11-case external fixture H3 under namespace budget = 1.0
+9-case policy diagnostics H3 under namespace budget = 1.0
+H3 fixture ablation keeps previous component drops
+```
+
+11-case fixture metrics：
+
+```text
+evidence_policy =
+state_delta=full;ns=database:max_raw=8;action_args:full;state_snapshot:full;ns=database:max_raw=8,executed_actions:full
+
+raw_state_value_nodes = 24
+raw_values_omitted_nodes = 3
+state_snapshot_hash_nodes = 2
+```
+
+大对象 targeted namespace stress：
+
+```text
+state_delta_namespace_max_raw_value_bytes = {"database": 128}
+action_arg_max_raw_value_bytes = 128
+state_snapshot_namespace_max_raw_value_bytes = {"database": 128, "executed_actions": 128}
+
+success_rate = 1.0
+trace_bytes = 7800
+state_bytes = 52017
+state_delta_bytes = 2544
+action_arg_bytes = 920
+raw_state_value_nodes = 0
+raw_values_omitted_nodes = 3
+state_snapshot_hash_nodes = 3
+omitted_state_snapshot_value_bytes = 150041
+```
+
+验证：
+
+```text
+python3 -m unittest discover -s tests
+Ran 77 tests
+OK
+
+namespace fixture + ablation validation = 110 scenario dirs
+namespace large stress + policy diagnostic validation = 10 scenario dirs
+errors = []
+```
+
+关键结论：
+
+- v21-v23 是 evidence budget 的三条主路径。
+- v24 是 score/cost 同 summary。
+- v25 是 evidence budget 从 global policy 进入 namespace-aware policy。
+- 这让真实 benchmark 的设计更可控：文件可以保留可读，数据库/API/memory 可以 hash，executed action log 可以单独处理。
+
+当前边界：
+
+- 还没有 top-k changed paths / path-count budget。
+- summary / observation / tool-return text 仍未预算化。
+- namespace policy 目前是顶层 namespace，不是 path-level policy。
+
+## 11. backbone 接入方式
 
 新增了一个不会把 token 写进仓库的适配层：
 
@@ -795,7 +901,7 @@ errors = []
 
 这层的目标是后续接 GPT-5.4 / GPT-5.5 兼容 backbone，先做最小 probe，再接到 benchmark runner。
 
-## 11. 明早 8 点的交接检查
+## 12. 明早 8 点的交接检查
 
 如果要在北京时间早上 8 点收复当前状态，优先看这 8 件事：
 
@@ -810,21 +916,21 @@ errors = []
 5. Git 是否已经推到远端主分支。
 6. external fixture adapter 是否继续扩展到更多真实 case。
 7. backbone-assisted H3 ablation 是否开始跑。
-8. per-namespace / top-k evidence policy 是否开始设计，避免真实 benchmark 上 path 数过多。
+8. top-k/path-count evidence policy 是否开始设计，避免真实 benchmark 上状态树过宽。
 
-## 12. 下一步实验建议
+## 13. 下一步实验建议
 
 1. 先做一个非常小的 backbone probe，不直接跑大 benchmark。
 2. 继续在 backbone benchmark 上看 action-level ranking 对 postcondition / clarification 的影响。
 3. 跑 backbone-assisted H3 ablation，看 ranker 是否掩盖 component drop。
 4. 先选 AgentCanary / ATBench / MCPMark 的 10-20 个小 subset，验证 H0-H3 差异是否还能保留。
 5. 在真实大对象 benchmark 上复测 evidence-cost table。
-6. 给大对象 state delta 和 state snapshot 加 per-namespace / top-k changed paths。
+6. 给大对象 state delta 和 state snapshot 加 top-k changed paths / path-count budget。
 7. 把 summary / observation / tool-return text budget 纳入 evidence policy 设计。
 8. 最后再做 H4 runtime search。
 9. 保留 fixture / provenance / memory slices 的 blind / backbone-assisted 双模式比较。
 
-## 13. 当前仓库定位
+## 14. 当前仓库定位
 
 这个仓库现在已经不是纯文档仓库，而是：
 

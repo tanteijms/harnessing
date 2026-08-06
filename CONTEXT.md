@@ -130,6 +130,7 @@ What exists now:
 - recursive `state_delta.details` for row-level / object-field-level mutation evidence
 - configurable state-delta verbosity: `full`, `compact`, and `hash_only`
 - path-level raw-value byte budget for `state_delta` evidence
+- per-namespace raw-value byte budgets for `state_delta` and final `state.json` snapshots
 - action-argument raw-value byte budget with hash signatures
 - final `state.json` snapshot raw-value byte budget with hash evidence
 - executor pre/post validators with scope allowlists and forbidden state mutation guards
@@ -155,7 +156,7 @@ Local verification:
 
 ```text
 python3 -m unittest discover -s tests
-Ran 71 tests
+Ran 77 tests
 OK
 ```
 
@@ -363,6 +364,21 @@ Backbone probe / benchmark:
     - `state_snapshot:full`: success_rate = 1.0, trace_bytes = 7800, state_bytes = 201290, state_delta_bytes = 2544, action_arg_bytes = 920
     - `state_snapshot:max_raw=128`: success_rate = 1.0, trace_bytes = 7801, state_bytes = 2262, state_delta_bytes = 2544, action_arg_bytes = 920, omitted_state_snapshot_value_bytes = 200056
   - combined fixture + ablation artifact validation = 110 scenario artifact dirs, errors = 0
+- latest per-namespace evidence-budget validation:
+  - `HarnessPolicyConfig.state_delta_namespace_max_raw_value_bytes` maps state namespaces to non-negative int or null overrides
+  - `HarnessPolicyConfig.state_snapshot_namespace_max_raw_value_bytes` maps state artifact namespaces to non-negative int or null overrides
+  - runner CLIs expose JSON object flags:
+    - `--state-delta-namespace-max-raw-value-bytes '{"database":128}'`
+    - `--state-snapshot-namespace-max-raw-value-bytes '{"database":128,"executed_actions":null}'`
+  - trace schema validates namespace maps and rejects unsupported namespaces / negative values / bools
+  - regular 11-case fixture H3 under namespace budget = 1.0
+  - 9-case policy diagnostics H3 under namespace budget = 1.0
+  - H3 fixture ablation under namespace budget keeps previous component drops
+  - namespace evidence policy key example: `state_delta=full;ns=database:max_raw=8;action_args:full;state_snapshot:full;ns=database:max_raw=8,executed_actions:full`
+  - 11-case namespace fixture metrics: raw_state_value_nodes = 24, raw_values_omitted_nodes = 3, state_snapshot_hash_nodes = 2
+  - targeted large stress namespace policy: success_rate = 1.0, trace_bytes = 7800, state_bytes = 52017, state_delta_bytes = 2544, action_arg_bytes = 920, state_snapshot_hash_nodes = 3, omitted_state_snapshot_value_bytes = 150041
+  - namespace fixture + ablation validation = 110 scenario dirs, errors = 0
+  - namespace large stress + policy diagnostic validation = 10 scenario dirs, errors = 0
 
 Current read on that result:
 
@@ -386,6 +402,7 @@ Current read on that result:
 - full state deltas can now auto-omit over-budget leaf values while preserving path, type, size, and hash evidence
 - trace action args can now auto-omit over-budget leaf values while preserving stable hash identity
 - final `state.json` snapshots can now auto-omit over-budget leaf values while preserving stable hash evidence
+- state-delta and snapshot evidence budgets can now be overridden per namespace, so e.g. database can be hashed while files remain readable
 - `tool_contract` events now also record executor-scope and required-before precondition blocks
 - `postcondition` events now also record required-after executor contract failures
 - summary artifacts now record `policy_config`, so ablation rows are traceable to concrete runtime knobs
@@ -431,6 +448,7 @@ Read these first:
 - `doc/yys/all/0806/universal_harness_iteration_v22_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v23_2026_08_06_zh.md`
 - `doc/yys/all/0806/universal_harness_iteration_v24_2026_08_06_zh.md`
+- `doc/yys/all/0806/universal_harness_iteration_v25_2026_08_06_zh.md`
 - `notes/current_direction_zh.md`
 - `notes/harness_design_v0.md`
 - `notes/runtime_mvp_spec_v0.md`
@@ -454,7 +472,7 @@ Read these first:
 2. Improve `postcondition_recovery` and action-level ranking.
 3. Expand the external fixture adapter toward AgentCanary / ATBench / MCPMark-style subsets.
 4. Run backbone-assisted H3 ablation to measure whether ranker masks component drops.
-5. Add per-namespace verbosity and top-k changed paths / path-count budgets.
+5. Add top-k changed paths / path-count budgets.
 6. Add H4 policy search over runtime knobs.
 7. Measure transfer and Pareto tradeoffs.
 8. Keep aligning with new harness / runtime papers.
